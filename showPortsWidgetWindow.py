@@ -134,12 +134,12 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         super().set_title(title)   # the normal window title, used by the task list
         self.header.set_title(title)   # the title shown in the middle of the title bar
 
-    def load_logo(self):   # loads logo.svg (or logo.png) at a small height; returns an image widget or None
+    def load_logo(self):   # loads assets/logo.svg, logo.svg or logo.png at a small height; returns an image widget or None
         here = os.path.dirname(os.path.realpath(__file__))   # folder of the program files
         config = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "showPortsWidget")   # local config folder
         for folder in (here, config):   # tries the program folder first, then the local config folder
-            for name in ("logo.svg", "logo.png"):   # svg is preferred
-                logo_path = os.path.join(folder, name)   # full path of the candidate file
+            for name in ("assets/logo.svg", "logo.svg", "logo.png"):   # the published logo first, then your own local copies; svg is preferred
+                logo_path = os.path.join(folder, *name.split("/"))   # full path of the candidate file; a name with a slash becomes a sub-folder path
                 if os.path.isfile(logo_path):   # only when the file exists
                     try:   # a broken file must not stop the window
                         pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(logo_path, -1, LOGO_HEIGHT, True)   # scales to the height and keeps the proportions
