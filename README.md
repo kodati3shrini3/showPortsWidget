@@ -59,6 +59,10 @@ Linux only for now (tested on ARM64). Windows and macOS are not supported yet.
 
 Tested on Ubuntu 24.04 (ARM64). Provided as is, without warranty (see the license).
 
+## Logo
+
+The logo in `assets/logo.svg` was generated with an AI tool from the author's own inputs.
+
 ## License
 
 MIT, see `LICENSE`.
