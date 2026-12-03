@@ -33,11 +33,14 @@ TAB_TIPS = [   # explanation of the two tab names and the search box
     "Services that exist only inside Kubernetes. Each has a private (virtual) address and ports, but no real port is opened on this system, so nothing outside the cluster can reach them.",   # tab 2
     "Type a port number. Only digits are accepted, from 0 to 65535. The first two tabs show only ports that start with these digits.",   # search box
 ]   # end of the other explanations
-URL_HEADERS = ["Section / #", "URL", "Application"]   # column titles of tab 3
-URL_WIDTHS = [260, 340, 300]   # starting widths of the three columns of tab 3
+URL_HEADERS = ["Section / #", "URL", "Open", "Application"]   # column titles of tab 3
+URL_MODEL_COLS = [0, 1, 5, 2]   # which data column feeds each shown column (the Open column shows an icon whose name is in data column 5)
+OPEN_ICONS = ["web-browser-symbolic", "external-link-symbolic", "document-open-symbolic", "go-next-symbolic"]   # candidate icon names for the Open column, best first
+URL_WIDTHS = [260, 340, 70, 300]   # starting widths of the four columns of tab 3
 URL_TIPS = [   # plain-language explanation of each column of tab 3
     "A section title with the number of addresses in it, or the running number of an address. Click the arrow at the left of a title to open or close the section.",   # Section / #
     "The address to type into a browser on this machine. localhost means this machine. A number such as 10.x.x.x is a private Kubernetes address that works only here. https means the page needs a secure connection, so the browser may warn about its certificate.",   # URL
+    "Click the icon in a row to open that address in your browser. It opens in the browser on this computer.",   # Open
     "What is behind the address: a Docker container name, a Kubernetes namespace and service, or a note about the program.",   # Application
 ]   # end of the tab 3 explanations
 URL_TAB_TIP = "Web pages and web services you can open in a browser on this machine. Each listening port and each Kubernetes service is tried once. Web pages come first; APIs and metrics, which are not meant for people, are closed at the end."   # explains tab 3
@@ -142,6 +145,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
     def build_urls_page(self):   # builds the third tab: a search box and a tree of web addresses
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)   # vertical layout of the tab
         page.set_border_width(6)   # space around the content
+        self.open_icon = self.pick_open_icon()   # the icon name used in the Open column
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)   # row for the search box and the status text
         page.pack_start(row, False, False, 0)   # adds it at the top of the tab
         row.pack_start(Gtk.Label(label="Search:"), False, False, 0)   # label before the box
@@ -153,13 +157,17 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         row.pack_start(self.url_entry, False, False, 0)   # adds the box to the row
         self.url_status = Gtk.Label(label="", xalign=0)   # status text next to the box
         row.pack_start(self.url_status, True, True, 0)   # takes the free width
-        self.url_store = Gtk.TreeStore(str, str, str, bool, int)   # data: first column text, URL, application, flag for a section row, font weight
+        self.url_store = Gtk.TreeStore(str, str, str, bool, int, str)   # data: first column text, URL, application, flag for a section row, font weight, the name of the Open icon
         self.url_filter = self.url_store.filter_new()   # a view that hides rows that do not match the search
         self.url_filter.set_visible_func(self.visible_url)   # the rule for hiding rows
         self.url_view = Gtk.TreeView(model=self.url_filter)   # the tree widget; the arrow of a section sits at the left of its title
         self.url_view.set_grid_lines(Gtk.TreeViewGridLines.HORIZONTAL)   # thin lines between rows
+        self.url_view.connect("button-press-event", self.on_url_click)   # reacts to a click on the Open word
         for i, title in enumerate(URL_HEADERS):   # one column per header
-            col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=i, weight=4)   # shows model column i as text, bold for section rows
+            if i == 2:   # the Open column shows an icon
+                col = Gtk.TreeViewColumn(title, Gtk.CellRendererPixbuf(), icon_name=URL_MODEL_COLS[i])   # the icon name comes from data column 5 (empty for section rows, so no icon there)
+            else:   # all other columns show text
+                col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=URL_MODEL_COLS[i], weight=4)   # shows the data column as text, bold for section rows
             col.set_resizable(True)   # the user can drag the column width
             col.set_min_width(URL_WIDTHS[i])   # a sensible starting width
             col.set_expand(i == len(URL_HEADERS) - 1)   # the last column takes the spare width
@@ -175,6 +183,39 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         tab = Gtk.Label(label="Web addresses")   # title of tab 3
         tab.set_tooltip_text(URL_TAB_TIP)   # explains tab 3
         self.notebook.append_page(page, tab)   # third tab
+
+    def pick_open_icon(self):   # chooses the first icon name that the desktop theme really has
+        theme = Gtk.IconTheme.get_default()   # the icon theme of the desktop
+        for name in OPEN_ICONS:   # tries the candidates in order
+            if theme.has_icon(name):   # this theme has it
+                return name   # use it
+        return OPEN_ICONS[-1]   # last resort: the final name
+
+    def on_url_click(self, view, event):   # called when the mouse is pressed in the tree of tab 3
+        if event.button != 1:   # only the left button
+            return False   # other buttons keep their normal behaviour
+        hit = view.get_path_at_pos(int(event.x), int(event.y))   # which row and column are under the mouse
+        if hit is None:   # the click was on empty space
+            return False   # nothing to do
+        path, column, cell_x, cell_y = hit   # the row path and the column
+        if column.get_title() != URL_HEADERS[2]:   # only the Open column reacts
+            return False   # other columns keep their normal behaviour
+        row = self.url_filter[self.url_filter.get_iter(path)]   # the data of the clicked row
+        if row[3]:   # a section title has nothing to open
+            return False   # normal behaviour
+        self.open_url(row[1])   # opens the address of this row
+        return True   # the click is handled
+
+    def open_url(self, url):   # opens an address in the default browser; only plain http and https addresses are allowed
+        if not (url.startswith("http://") or url.startswith("https://")) or any(c.isspace() or ord(c) < 32 for c in url):   # refuses other kinds of address (file:, javascript: and so on) and anything with spaces or control characters
+            self.url_status.set_text("This address cannot be opened from here.")   # tells the user
+            return   # nothing is opened
+        try:   # the desktop might have no browser set
+            opened = Gtk.show_uri_on_window(self, url, Gtk.get_current_event_time())   # asks the desktop to open it in the default browser
+        except GLib.Error:   # the desktop refused
+            opened = False   # treated as not opened
+        if not opened:   # nothing happened
+            self.url_status.set_text("Could not open the address in a browser.")   # tells the user
 
     def url_match(self, model, it, text):   # True when the typed text is part of the URL or of the application name
         return text in model[it][1].lower() or text in model[it][2].lower()   # case-insensitive search in both columns
@@ -226,10 +267,10 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
                 groups[-1][1].append((f[1], f[2]))   # adds the address to the current group
         n = 0   # running number of the addresses
         for section, items in groups:   # one section row per group
-            parent = self.url_store.append(None, ["%s (%d)" % (section, len(items)), "", "", True, 700])   # section row, bold, with its count
+            parent = self.url_store.append(None, ["%s (%d)" % (section, len(items)), "", "", True, 700, ""])   # section row, bold, with its count, nothing to open
             for url, app in items:   # the addresses of the section
                 n += 1   # counts it
-                self.url_store.append(parent, [str(n), url, app, False, 400])   # address row below its section
+                self.url_store.append(parent, [str(n), url, app, False, 400, self.open_icon])   # address row below its section, with the Open icon
         self.url_filter.refilter()   # applies the current search to the new rows
         self.on_url_search(self.url_entry)   # opens the sections the right way for the current search
         if n:   # something was found
