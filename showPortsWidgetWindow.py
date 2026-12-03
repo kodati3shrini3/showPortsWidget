@@ -7,7 +7,7 @@ import sys   # reads the command line
 import threading   # reads the data in the background so the window stays responsive
 import gi   # PyGObject, the Python binding of GTK
 gi.require_version("Gtk", "3.0")   # asks for GTK 3
-from gi.repository import Gtk, GLib, GdkPixbuf   # GTK widgets, the GLib main loop helpers and the image loader
+from gi.repository import Gtk, GLib, GdkPixbuf, Pango   # GTK widgets, the GLib main loop helpers, the image loader and the text layout helpers
 
 SCRIPT = sys.argv[1]   # path of showPortsWidget.sh, given by the shell script
 MAX_PORT = 65535   # highest valid port number
@@ -33,18 +33,24 @@ TAB_TIPS = [   # explanation of the two tab names and the search box
     "Services that exist only inside Kubernetes. Each has a private (virtual) address and ports, but no real port is opened on this system, so nothing outside the cluster can reach them.",   # tab 2
     "Type a port number. Only digits are accepted, from 0 to 65535. The first two tabs show only ports that start with these digits.",   # search box
 ]   # end of the other explanations
-URL_HEADERS = ["Section / #", "URL", "Open", "Application"]   # column titles of tab 3
-URL_MODEL_COLS = [0, 1, 5, 2]   # which data column feeds each shown column (the Open column shows an icon whose name is in data column 5)
+URL_HEADERS = ["Section / #", "URL", "Open", "Application", "Edit", "My Notes"]   # column titles of tab 3
+URL_MODEL_COLS = [0, 1, 5, 2, 8, 7]   # which data column feeds each shown column (the Open column shows an icon whose name is in data column 5; My Notes shows data column 7)
 OPEN_ICONS = ["web-browser-symbolic", "external-link-symbolic", "document-open-symbolic", "go-next-symbolic"]   # candidate icon names for the Open column, best first
-URL_WIDTHS = [260, 340, 70, 300]   # starting widths of the four columns of tab 3
+NOTES_FILE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "myData", "myNotes.txt")   # your own notes, one line each: key, a tab, the note; the myData folder is ignored by Git and blocked by the pre-push check
+NOTE_MAX = 250   # most characters a note may have
+NOTE_ICONS = ["document-edit-symbolic", "accessories-text-editor-symbolic", "text-editor-symbolic", "gtk-edit"]   # candidate icon names for the edit button, best first
+NOTES_EDIT_TIP = "Edit note (up to 250 characters). Click to type; Enter saves, Esc cancels."   # tooltip of the pencil
+URL_WIDTHS = [260, 340, 70, 300, 60, 300]   # starting widths of the five columns of tab 3
 URL_TIPS = [   # plain-language explanation of each column of tab 3
     "A section title with the number of addresses in it, or the running number of an address. Click the arrow at the left of a title to open or close the section.",   # Section / #
     "The address to type into a browser on this machine. localhost means this machine. A number such as 10.x.x.x is a private Kubernetes address that works only here. https means the page needs a secure connection, so the browser may warn about its certificate.",   # URL
     "Click the icon in a row to open that address in your browser. It opens in the browser on this computer.",   # Open
-    "What is behind the address: a Docker container name, a Kubernetes namespace and service, or a note about the program.",   # Application
+    "What is behind the address: a Docker container name, a Kubernetes namespace and service, or a short description of the program.",   # Application
+    "Click the pencil to write or change the note of this row (up to 250 characters). Enter saves, Esc cancels.",   # Edit
+    "Your own note for this address, up to 250 characters (about 120 fit on one line). Click the pencil in the Edit column to write or change it. Notes are saved on this computer only, in the myData folder, and never go to GitHub.",   # My Notes
 ]   # end of the tab 3 explanations
 URL_TAB_TIP = "Web pages and web services you can open in a browser on this machine. Each listening port and each Kubernetes service is tried once. Web pages come first; APIs and metrics, which are not meant for people, are closed at the end."   # explains tab 3
-URL_SEARCH_TIP = "Type part of a name or an address. Only matching addresses are shown, and sections without a match are hidden."   # explains the search box of tab 3
+URL_SEARCH_TIP = "Type part of a name, an address or a note. Only matching addresses are shown, and sections without a match are hidden."   # explains the search box of tab 3
 
 class PortsWindow(Gtk.Window):   # the one window of the tool
     def __init__(self):   # builds the window
@@ -146,18 +152,20 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)   # vertical layout of the tab
         page.set_border_width(6)   # space around the content
         self.open_icon = self.pick_open_icon()   # the icon name used in the Open column
+        self.notes = {}   # the saved notes, filled when the rows are loaded
+        self.edit_icon = self.pick_edit_icon()   # the pencil icon name used in the Edit column
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)   # row for the search box and the status text
         page.pack_start(row, False, False, 0)   # adds it at the top of the tab
         row.pack_start(Gtk.Label(label="Search:"), False, False, 0)   # label before the box
         self.url_entry = Gtk.SearchEntry()   # the search box of this tab
         self.url_entry.set_width_chars(34)   # wide enough for a part of a name
         self.url_entry.set_tooltip_text(URL_SEARCH_TIP)   # explains what the box matches
-        self.url_entry.set_placeholder_text("part of a name or an address")   # hint inside the empty box
+        self.url_entry.set_placeholder_text("part of a name, address or note")   # hint inside the empty box
         self.url_entry.connect("search-changed", self.on_url_search)   # applies the search after every change
         row.pack_start(self.url_entry, False, False, 0)   # adds the box to the row
         self.url_status = Gtk.Label(label="", xalign=0)   # status text next to the box
         row.pack_start(self.url_status, True, True, 0)   # takes the free width
-        self.url_store = Gtk.TreeStore(str, str, str, bool, int, str)   # data: first column text, URL, application, flag for a section row, font weight, the name of the Open icon
+        self.url_store = Gtk.TreeStore(str, str, str, bool, int, str, bool, str, str)   # data: first column text, URL, application, flag for a section row, font weight, the name of the Open icon, whether the note can be edited, the note
         self.url_filter = self.url_store.filter_new()   # a view that hides rows that do not match the search
         self.url_filter.set_visible_func(self.visible_url)   # the rule for hiding rows
         self.url_view = Gtk.TreeView(model=self.url_filter)   # the tree widget; the arrow of a section sits at the left of its title
@@ -166,6 +174,18 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         for i, title in enumerate(URL_HEADERS):   # one column per header
             if i == 2:   # the Open column shows an icon
                 col = Gtk.TreeViewColumn(title, Gtk.CellRendererPixbuf(), icon_name=URL_MODEL_COLS[i])   # the icon name comes from data column 5 (empty for section rows, so no icon there)
+            elif i == 4:   # the Edit column shows a pencil icon
+                col = Gtk.TreeViewColumn(title, Gtk.CellRendererPixbuf(), icon_name=URL_MODEL_COLS[i])   # the icon name comes from data column 8 (empty for section rows, so no pencil there)
+            elif i == 5:   # the My Notes column can be edited
+                renderer = Gtk.CellRendererText()   # draws and edits text
+                renderer.set_property("ellipsize", Pango.EllipsizeMode.END)   # a note that is too long for the column ends with ...
+                renderer.connect("editing-started", self.on_note_editing_started)   # sets the character limit when editing starts
+                renderer.connect("edited", self.on_note_edited)   # saves the note when Enter is pressed
+                renderer.connect("editing-canceled", self.on_note_edit_canceled)   # locks the cell again when Esc is pressed or the focus is lost
+                col = Gtk.TreeViewColumn(title, renderer, text=URL_MODEL_COLS[i], weight=4, editable=6)   # shows data column 7; only rows that allow it can be edited
+                self.notes_column = col   # remembered, so a click on a pencil can start editing in this column
+                self.url_view.set_has_tooltip(True)   # lets the tree show tooltips for its cells
+                self.url_view.connect("query-tooltip", self.on_url_tooltip)   # asks for the pencil tooltip when the mouse rests on a cell
             else:   # all other columns show text
                 col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=URL_MODEL_COLS[i], weight=4)   # shows the data column as text, bold for section rows
             col.set_resizable(True)   # the user can drag the column width
@@ -184,6 +204,95 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         tab.set_tooltip_text(URL_TAB_TIP)   # explains tab 3
         self.notebook.append_page(page, tab)   # third tab
 
+    def pick_edit_icon(self):   # chooses the first edit icon name that the desktop theme really has
+        theme = Gtk.IconTheme.get_default()   # the icons of the current desktop theme
+        for name in NOTE_ICONS:   # tries the candidates in order
+            if theme.has_icon(name):   # the theme has this one
+                return name   # uses it
+        return "document-edit-symbolic"   # last resort
+
+    def lock_notes(self):   # makes every note cell read-only again
+        for section in self.url_store:   # every section row
+            for row in section.iterchildren():   # every address row below it
+                row[6] = False   # not editable
+
+    def start_note_edit(self, path):   # unlocks the note of one row and opens it for typing; path is a row of the filtered view
+        it = self.url_filter.get_iter(path)   # the row in the filtered view
+        if self.url_filter[it][3]:   # a section row has no note
+            return False   # nothing to do
+        child = self.url_filter.convert_iter_to_child_iter(it)   # the same row in the real data
+        self.lock_notes()   # makes sure only one note is open at a time
+        self.url_store[child][6] = True   # this note may be edited now
+        self.url_view.set_cursor(path, self.notes_column, True)   # moves to the note cell and starts typing
+        self.url_status.set_text("Type the note (up to %d characters). Enter saves, Esc cancels." % NOTE_MAX)   # tells the user
+        return False   # tells the main loop not to call this again
+
+    def on_note_edit_canceled(self, renderer):   # called when editing stops without saving
+        self.lock_notes()   # locks the cells again
+
+    def on_url_tooltip(self, view, x, y, keyboard_mode, tooltip):   # called when the mouse rests over the tree of tab 3
+        bx, by = view.convert_widget_to_bin_window_coords(x, y)   # turns window coordinates into coordinates inside the rows area
+        hit = view.get_path_at_pos(bx, by)   # which row and column are under the mouse
+        if hit is None:   # empty space
+            return False   # no tooltip
+        path, column, cell_x, cell_y = hit   # the row path and the column
+        if column.get_title() != URL_HEADERS[4]:   # only the pencil column has a tooltip
+            return False   # no tooltip
+        if self.url_filter[self.url_filter.get_iter(path)][3]:   # section rows have no pencil
+            return False   # no tooltip
+        tooltip.set_text(NOTES_EDIT_TIP)   # the text, including up to 250 characters
+        view.set_tooltip_cell(tooltip, path, column, None)   # shows it at the pencil
+        return True   # the tooltip is handled
+
+    def note_key(self, app, url):   # the key under which a note is saved: application name and port, because Kubernetes addresses change when a service is recreated, while names and ports stay
+        host = url.split("://", 1)[-1].split("/")[0]   # host and port part of the address
+        tail = host.rsplit(":", 1)[-1]   # what follows the last colon
+        port = tail if ":" in host and tail.isdigit() else ("443" if url.startswith("https://") else "80")   # the port written in the address, or the default one
+        return "%s|%s" % (" ".join(app.split()), port)   # application and port, without tabs or line breaks
+
+    def load_notes(self):   # reads the saved notes; returns a dictionary key -> note
+        notes = {}   # result
+        try:   # the file might not exist yet
+            with open(NOTES_FILE, encoding="utf-8", errors="replace") as fh:   # the file in the ignored myData folder
+                for line in fh.read(1000000).splitlines()[:5000]:   # at most 1 MB and 5000 lines
+                    key, sep, note = line.partition("\t")   # key, a tab, then the note
+                    if sep and key and not key.startswith("#"):   # only complete lines that are not comments
+                        notes[key] = note.strip()[:NOTE_MAX]   # keeps the note, cut to the limit
+        except OSError:   # no file or no permission
+            pass   # starts with no notes
+        return notes   # hands the dictionary back
+
+    def save_notes(self):   # writes all notes to the local file safely: first a temporary file, then a rename
+        try:   # the folder might be read-only
+            os.makedirs(os.path.dirname(NOTES_FILE), mode=0o700, exist_ok=True)   # creates the private folder when it is missing
+            tmp = NOTES_FILE + ".tmp"   # temporary file next to the real one
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # readable by you only
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:   # opens it for writing
+                for key in sorted(self.notes):   # one line per note
+                    fh.write("%s\t%s\n" % (key, self.notes[key]))   # key, a tab, the note
+            os.replace(tmp, NOTES_FILE)   # swaps the new file in at once, so a crash cannot leave half a file
+            self.url_status.set_text("Note saved on this computer (myData folder).")   # tells the user
+        except OSError:   # the folder or file could not be written
+            self.url_status.set_text("Could not save the note: the myData folder is not writable.")   # tells the user
+
+    def on_note_editing_started(self, renderer, editable, path):   # called when the user starts writing in a note cell
+        if isinstance(editable, Gtk.Entry):   # the editing widget is a text entry
+            editable.set_max_length(NOTE_MAX)   # the entry stops accepting characters at the limit
+            editable.set_placeholder_text("up to %d characters" % NOTE_MAX)   # hint inside the empty entry
+
+    def on_note_edited(self, renderer, path, new_text):   # called when the user presses Enter in a note cell
+        child = self.url_filter.convert_iter_to_child_iter(self.url_filter.get_iter(path))   # the edited row in the real data
+        text = " ".join(new_text.split())[:NOTE_MAX]   # tabs and line breaks become single spaces; at most NOTE_MAX characters
+        row = self.url_store[child]   # the data of the row
+        row[7] = text   # shows the new note
+        key = self.note_key(row[2], row[1])   # the key of this row
+        if text:   # a note was written
+            self.notes[key] = text   # remembers it
+        else:   # the cell was emptied
+            self.notes.pop(key, None)   # removes the note
+        self.lock_notes()   # locks the cell again
+        self.save_notes()   # writes the file
+
     def pick_open_icon(self):   # chooses the first icon name that the desktop theme really has
         theme = Gtk.IconTheme.get_default()   # the icon theme of the desktop
         for name in OPEN_ICONS:   # tries the candidates in order
@@ -198,11 +307,15 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         if hit is None:   # the click was on empty space
             return False   # nothing to do
         path, column, cell_x, cell_y = hit   # the row path and the column
-        if column.get_title() != URL_HEADERS[2]:   # only the Open column reacts
+        title = column.get_title()   # which column was clicked
+        if title not in (URL_HEADERS[2], URL_HEADERS[4]):   # only the Open and Edit columns react
             return False   # other columns keep their normal behaviour
         row = self.url_filter[self.url_filter.get_iter(path)]   # the data of the clicked row
         if row[3]:   # a section title has nothing to open
             return False   # normal behaviour
+        if title == URL_HEADERS[4]:   # the pencil was clicked
+            GLib.idle_add(self.start_note_edit, path.copy())   # starts editing a moment later, after this click is fully handled
+            return True   # the click is handled
         self.open_url(row[1])   # opens the address of this row
         return True   # the click is handled
 
@@ -218,7 +331,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
             self.url_status.set_text("Could not open the address in a browser.")   # tells the user
 
     def url_match(self, model, it, text):   # True when the typed text is part of the URL or of the application name
-        return text in model[it][1].lower() or text in model[it][2].lower()   # case-insensitive search in both columns
+        return text in model[it][1].lower() or text in model[it][2].lower() or text in model[it][7].lower()   # case-insensitive search in the address, the application and the note
 
     def visible_url(self, model, it, data):   # tab 3: decides whether a row is shown
         text = self.url_entry.get_text().strip().lower()   # what was typed so far
@@ -258,6 +371,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
 
     def fill_urls(self, uout):   # runs in the window thread: fills tab 3
         self.url_store.clear()   # removes the old rows
+        self.notes = self.load_notes()   # reads the saved notes again, so that Refresh also shows changes made by hand in the file
         groups = []   # list of [section name, list of (URL, application)] in the order received
         for line in uout.splitlines():   # one line per web address
             f = line.split("\t")   # splits into cells
@@ -267,10 +381,10 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
                 groups[-1][1].append((f[1], f[2]))   # adds the address to the current group
         n = 0   # running number of the addresses
         for section, items in groups:   # one section row per group
-            parent = self.url_store.append(None, ["%s (%d)" % (section, len(items)), "", "", True, 700, ""])   # section row, bold, with its count, nothing to open
+            parent = self.url_store.append(None, ["%s (%d)" % (section, len(items)), "", "", True, 700, "", False, "", ""])   # section row, bold, with its count, nothing to open, nothing to edit
             for url, app in items:   # the addresses of the section
                 n += 1   # counts it
-                self.url_store.append(parent, [str(n), url, app, False, 400, self.open_icon])   # address row below its section, with the Open icon
+                self.url_store.append(parent, [str(n), url, app, False, 400, self.open_icon, False, self.notes.get(self.note_key(app, url), ""), self.edit_icon])   # address row below its section, with the Open icon and its saved note
         self.url_filter.refilter()   # applies the current search to the new rows
         self.on_url_search(self.url_entry)   # opens the sections the right way for the current search
         if n:   # something was found
