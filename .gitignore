@@ -8,3 +8,6 @@
 __pycache__/
 *.pyc
 *.bak*
+# Private images (logo, screenshots) stay on this machine and never go to the public repo
+*.svg
+*.png
