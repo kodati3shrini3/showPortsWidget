@@ -1,6 +1,6 @@
 # showPortsWidget
 
-A small desktop window that lists every network port your Linux machine is listening on, who can reach it, which program owns it and what it is for. A second tab lists the services that exist only inside Kubernetes (no real port on this system). Read-only: it never changes anything.
+A small desktop window that lists every network port your Linux machine is listening on, who can reach it, which program owns it and what it is for. A second tab lists the services that exist only inside Kubernetes (no real port on this system). A third tab lists the web addresses that answer on this machine, with an icon to open each one in your browser and a column for your own notes. It does not change your system: the only thing it writes is your notes file, and it only sends plain web requests to your own local addresses to see which ones answer.
 
 | Column | Meaning |
 |---|---|
@@ -9,19 +9,21 @@ A small desktop window that lists every network port your Linux machine is liste
 | Program | The program that owns the port (some owners need admin rights to be visible) |
 | Purpose | Found from Docker containers, Kubernetes services, your own notes, a built-in table of well-known ports, or the program name, in that order |
 
-## The two tabs
+## The three tabs
 
 | Tab | What it lists | Visible to the operating system? |
 |---|---|---|
 | Listening ports on this system | Real ports this system listens on, from Docker, Kubernetes (k3s), Tailscale and the system (columns above) | Yes |
 | Kubernetes-only services (virtual ports) | Services with a private (virtual) address that exist only inside Kubernetes. Columns: Namespace, Service, Address, Ports, Ready backends (running copies ready to answer; 0 means nobody stands behind the service) | No, they open no real port |
+| Web addresses | Addresses that answer as a web server, in sections: Docker containers, Kubernetes services, This system, and APIs and metrics (answers that are not a normal page, such as plain text or a login error; closed by default). Columns: Section / #, URL, Open (icon that opens the address in your browser), Application, Edit (pencil), My Notes | Both kinds |
 
-Rest the mouse on a column title, a tab name or the search box for a plain-language explanation.
+Rest the mouse on a column title, a tab name, a pencil icon or the search box for a plain-language explanation.
 
 ## Use
 
-    ./showPortsWidget.sh          # opens the window with two tabs: sortable columns (click a title) and a port number search (digits only, up to 65535); Refresh reads everything again
-    ./showPortsWidget.sh --text   # prints the same tables in the terminal
+    ./showPortsWidget.sh          # opens the window with three tabs: sortable columns (click a title), a port number search on the first two tabs (digits only, up to 65535) and a search box on the third; Refresh reads everything again
+    ./showPortsWidget.sh --text   # prints the same tables in the terminal, with the list of web addresses at the end
+    ./showPortsWidget.sh --urls   # prints only the web addresses, grouped in sections, in the terminal
 
 To create a desktop icon and a menu entry for this tool only, run `./install.sh` (use `./install.sh --remove` to take them away again, `--dry-run` to see what it would do).
 
@@ -33,16 +35,21 @@ To create a desktop icon and a menu entry for this tool only, run `./install.sh`
 | `python3-gi` with GTK 3 (`gir1.2-gtk-3.0`) | The window with sorting and port search |
 | `zenity` | A simpler fallback window (no sorting or search) when Python GTK is missing; without both, the table is printed in the terminal |
 | `docker`, `kubectl` | Optional: container and service names as purposes, and the Kubernetes-only services tab |
+| `python3` | The web address finder of the third tab |
 
 ## Your own notes (optional)
 
 Create `~/.config/showPortsWidget/knownPorts.conf` with one line per port, `port|purpose`, for example `8080|My test web server`. This file stays on your machine.
+
+In the Web addresses tab, click the pencil in the Edit column to write a note for an address (up to 250 characters; Enter saves, Esc cancels). Notes are saved in a `myData` folder next to the tool and are tied to the application name and port, so they survive when a Kubernetes address changes. The folder is excluded by `.gitignore`, so your notes never go to Git. Notes are stored as plain text: do not put passwords or other secrets in them.
 
 ## Limits
 
 Without admin rights the Program column shows "hidden (needs admin)" for ports owned by other users. The purpose column still works for those through the other sources.
 
 The Kubernetes-only tab reads the cluster with `kubectl` (read-only, using your own `~/.kube/config` when `KUBECONFIG` is not set). If the cluster is stopped or not reachable, the tab shows a notice instead of rows.
+
+The web address finder only tries addresses of this machine, its containers and its Kubernetes services. Each one gets a plain web request first and, if that fails, an encrypted one without a certificate check, because local services often use self-signed certificates. A page counts as a web page when it answers with HTML or a redirect; any other valid answer goes to "APIs and metrics"; no answer means it is not listed.
 
 ## Platforms
 
