@@ -59,6 +59,10 @@ Linux only for now (tested on ARM64). Windows and macOS are not supported yet.
 
 Tested on an NVIDIA DGX Spark (DGX OS, Ubuntu 24.04, ARM64). Unofficial and not affiliated with NVIDIA. Provided as is, without warranty (see the license).
 
+## Logo
+
+The logo in `assets/logo.svg` was generated with an AI tool from the author's own inputs.
+
 ## License
 
 MIT, see `LICENSE`.

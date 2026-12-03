@@ -11,5 +11,7 @@ __pycache__/
 # Private images (logo, screenshots) stay on this machine and never go to the public repo
 *.svg
 *.png
+# Exception: the one public project logo is published from the assets folder
+!assets/logo.svg
 # My own notes and personal files stay on this machine and never go to the public repo
 myData/
