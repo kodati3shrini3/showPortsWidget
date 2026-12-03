@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# showPortsWidgetWindow.py: the window of showPortsWidget (read-only tables, sortable columns, port number search, two tabs)
+# showPortsWidgetWindow.py: the window of showPortsWidget (read-only tables, sortable columns, port number search, three tabs)
 # usage: showPortsWidgetWindow.py /path/to/showPortsWidget.sh   (the shell script supplies the rows with --rows and --k8s-rows)
 import subprocess   # runs the shell script that collects the ports
 import sys   # reads the command line
@@ -29,8 +29,17 @@ K8S_TIPS = [   # plain-language explanation of each column of tab 2
 TAB_TIPS = [   # explanation of the two tab names and the search box
     "Real ports this system is listening on, from Docker, Kubernetes (k3s), Tailscale and the operating system. The Reachable from column shows who can connect.",   # tab 1
     "Services that exist only inside Kubernetes. Each has a private (virtual) address and ports, but no real port is opened on this system, so nothing outside the cluster can reach them.",   # tab 2
-    "Type a port number. Only digits are accepted, from 0 to 65535. Both tabs show only ports that start with these digits.",   # search box
+    "Type a port number. Only digits are accepted, from 0 to 65535. The first two tabs show only ports that start with these digits.",   # search box
 ]   # end of the other explanations
+URL_HEADERS = ["Section / #", "URL", "Application"]   # column titles of tab 3
+URL_WIDTHS = [260, 340, 300]   # starting widths of the three columns of tab 3
+URL_TIPS = [   # plain-language explanation of each column of tab 3
+    "A section title with the number of addresses in it, or the running number of an address. Click the arrow at the left of a title to open or close the section.",   # Section / #
+    "The address to type into a browser on this machine. localhost means this machine. A number such as 10.x.x.x is a private Kubernetes address that works only here. https means the page needs a secure connection, so the browser may warn about its certificate.",   # URL
+    "What is behind the address: a Docker container name, a Kubernetes namespace and service, or a note about the program.",   # Application
+]   # end of the tab 3 explanations
+URL_TAB_TIP = "Web pages and web services you can open in a browser on this machine. Each listening port and each Kubernetes service is tried once. Web pages come first; APIs and metrics, which are not meant for people, are closed at the end."   # explains tab 3
+URL_SEARCH_TIP = "Type part of a name or an address. Only matching addresses are shown, and sections without a match are hidden."   # explains the search box of tab 3
 
 class PortsWindow(Gtk.Window):   # the one window of the tool
     def __init__(self):   # builds the window
@@ -42,7 +51,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)   # vertical layout
         box.set_border_width(10)   # space around the content
         self.add(box)   # puts the layout into the window
-        info = Gtk.Label(label="Read-only lists. Click a column title to sort. Type a port number to search (both tabs).", xalign=0)   # instruction line
+        info = Gtk.Label(label="Read-only lists. Click a column title to sort. Type a port number to search (first two tabs; the Web addresses tab has its own search).", xalign=0)   # instruction line
         box.pack_start(info, False, False, 0)   # adds it at the top
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)   # row for the search box
         box.pack_start(row, False, False, 0)   # adds it below the instruction
@@ -69,6 +78,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         tab2 = Gtk.Label(label="Kubernetes-only services (virtual ports)")   # title of tab 2
         tab2.set_tooltip_text(TAB_TIPS[1])   # explains tab 2
         self.notebook.append_page(page2, tab2)   # second tab
+        self.build_urls_page()   # third tab: the web addresses
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, homogeneous=True)   # row for the two buttons
         box.pack_start(buttons, False, False, 0)   # adds it at the bottom
         close_button = Gtk.Button(label="Close")   # Close button
@@ -102,6 +112,105 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         scroll.add(view)   # puts the table inside
         return flt, scroll   # hands both back
 
+    def build_urls_page(self):   # builds the third tab: a search box and a tree of web addresses
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)   # vertical layout of the tab
+        page.set_border_width(6)   # space around the content
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)   # row for the search box and the status text
+        page.pack_start(row, False, False, 0)   # adds it at the top of the tab
+        row.pack_start(Gtk.Label(label="Search:"), False, False, 0)   # label before the box
+        self.url_entry = Gtk.SearchEntry()   # the search box of this tab
+        self.url_entry.set_width_chars(34)   # wide enough for a part of a name
+        self.url_entry.set_tooltip_text(URL_SEARCH_TIP)   # explains what the box matches
+        self.url_entry.set_placeholder_text("part of a name or an address")   # hint inside the empty box
+        self.url_entry.connect("search-changed", self.on_url_search)   # applies the search after every change
+        row.pack_start(self.url_entry, False, False, 0)   # adds the box to the row
+        self.url_status = Gtk.Label(label="", xalign=0)   # status text next to the box
+        row.pack_start(self.url_status, True, True, 0)   # takes the free width
+        self.url_store = Gtk.TreeStore(str, str, str, bool, int)   # data: first column text, URL, application, flag for a section row, font weight
+        self.url_filter = self.url_store.filter_new()   # a view that hides rows that do not match the search
+        self.url_filter.set_visible_func(self.visible_url)   # the rule for hiding rows
+        self.url_view = Gtk.TreeView(model=self.url_filter)   # the tree widget; the arrow of a section sits at the left of its title
+        self.url_view.set_grid_lines(Gtk.TreeViewGridLines.HORIZONTAL)   # thin lines between rows
+        for i, title in enumerate(URL_HEADERS):   # one column per header
+            col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=i, weight=4)   # shows model column i as text, bold for section rows
+            col.set_resizable(True)   # the user can drag the column width
+            col.set_min_width(URL_WIDTHS[i])   # a sensible starting width
+            col.set_expand(i == len(URL_HEADERS) - 1)   # the last column takes the spare width
+            label = Gtk.Label(label=title)   # the visible column title
+            label.set_tooltip_text(URL_TIPS[i])   # the explanation shown when the mouse rests on the title
+            label.show()   # makes the title visible
+            col.set_widget(label)   # uses the label as the column header
+            self.url_view.append_column(col)   # adds the column to the tree
+        scroll = Gtk.ScrolledWindow()   # makes the tree scrollable
+        scroll.set_vexpand(True)   # the tree takes all free height
+        scroll.add(self.url_view)   # puts the tree inside
+        page.pack_start(scroll, True, True, 0)   # adds it below the search row
+        tab = Gtk.Label(label="Web addresses")   # title of tab 3
+        tab.set_tooltip_text(URL_TAB_TIP)   # explains tab 3
+        self.notebook.append_page(page, tab)   # third tab
+
+    def url_match(self, model, it, text):   # True when the typed text is part of the URL or of the application name
+        return text in model[it][1].lower() or text in model[it][2].lower()   # case-insensitive search in both columns
+
+    def visible_url(self, model, it, data):   # tab 3: decides whether a row is shown
+        text = self.url_entry.get_text().strip().lower()   # what was typed so far
+        if text == "":   # an empty box shows everything
+            return True   # visible
+        if model[it][3]:   # a section row is shown when at least one of its addresses matches
+            child = model.iter_children(it)   # first address of the section
+            while child is not None:   # goes through all addresses of the section
+                if self.url_match(model, child, text):   # one matches
+                    return True   # the section is visible
+                child = model.iter_next(child)   # next address
+            return False   # no address matches: the section is hidden
+        return self.url_match(model, it, text)   # an address row is shown when it matches
+
+    def on_url_search(self, entry):   # called after the search box of tab 3 changed
+        self.url_filter.refilter()   # applies the search
+        if entry.get_text().strip():   # a search is active
+            self.url_view.expand_all()   # opens every section so that all matches are visible
+        else:   # the search was cleared
+            self.expand_default()   # back to the normal view
+
+    def expand_default(self):   # opens all sections except the APIs and metrics section
+        self.url_view.collapse_all()   # closes everything first
+        it = self.url_filter.get_iter_first()   # first section
+        while it is not None:   # goes through all sections
+            if not self.url_filter[it][0].startswith("APIs and metrics"):   # every section except the APIs one
+                self.url_view.expand_row(self.url_filter.get_path(it), False)   # opens it
+            it = self.url_filter.iter_next(it)   # next section
+
+    def read_urls(self):   # runs in a background thread: asks the shell script for the web addresses (takes a few seconds)
+        GLib.idle_add(self.url_status.set_text, "Looking for web pages ... (a few seconds)")   # tells the user to wait; window changes must happen in the window thread
+        try:   # the script might fail or be slow
+            uout = subprocess.run([SCRIPT, "--url-rows"], capture_output=True, text=True, timeout=90).stdout   # asks the shell script for the web address rows
+        except Exception:   # any failure
+            uout = ""   # shows an empty tree
+        GLib.idle_add(self.fill_urls, uout)   # hands the result to the window thread
+
+    def fill_urls(self, uout):   # runs in the window thread: fills tab 3
+        self.url_store.clear()   # removes the old rows
+        groups = []   # list of [section name, list of (URL, application)] in the order received
+        for line in uout.splitlines():   # one line per web address
+            f = line.split("\t")   # splits into cells
+            if len(f) == 3:   # only complete lines: section, URL, application
+                if not groups or groups[-1][0] != f[0]:   # a new section starts
+                    groups.append([f[0], []])   # opens a new group
+                groups[-1][1].append((f[1], f[2]))   # adds the address to the current group
+        n = 0   # running number of the addresses
+        for section, items in groups:   # one section row per group
+            parent = self.url_store.append(None, ["%s (%d)" % (section, len(items)), "", "", True, 700])   # section row, bold, with its count
+            for url, app in items:   # the addresses of the section
+                n += 1   # counts it
+                self.url_store.append(parent, [str(n), url, app, False, 400])   # address row below its section
+        self.url_filter.refilter()   # applies the current search to the new rows
+        self.on_url_search(self.url_entry)   # opens the sections the right way for the current search
+        if n:   # something was found
+            self.url_status.set_text("%d web addresses in %d sections. Web pages come first; APIs and metrics are closed at the end." % (n, len(groups)))   # summary
+        else:   # nothing was found
+            self.url_status.set_text("No web addresses found.")   # tells the user
+        return False   # run this idle function only once
+
     def on_insert(self, entry, text, length, position):   # called before text is inserted into the search box
         current = entry.get_text()   # what the box holds now
         new = current[:position] + text + current[position:]   # what it would hold afterwards
@@ -134,6 +243,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         self.refresh_button.set_sensitive(False)   # prevents a second reading at the same time
         self.set_title("Ports in use (reading ...)")   # tells the user to wait
         threading.Thread(target=self.read, daemon=True).start()   # starts the reading thread
+        threading.Thread(target=self.read_urls, daemon=True).start()   # starts the web address reading in its own thread, because it takes a few seconds
 
     def read(self):   # runs in the background thread
         try:   # the script might fail
