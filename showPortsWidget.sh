@@ -1,6 +1,6 @@
 #!/bin/bash
 # showPortsWidget.sh: lists every port this machine listens on, who can reach it, which program owns it and what it is for (read-only)
-# usage: showPortsWidget.sh [--text]    (--text prints a table in the terminal instead of opening a window)
+# usage: showPortsWidget.sh [--text | --urls]    (--text prints the tables in the terminal instead of opening a window; --urls prints only the web addresses)
 
 for TOOL in ss awk sort; do   # checks every tool this widget needs
   if ! command -v "$TOOL" >/dev/null 2>&1; then   # a tool is missing
@@ -71,11 +71,19 @@ collect_rows() {   # prints one tab-separated line per listening port: port, pro
   done | sort -t$'\t' -k1,1n -k2,2 -k3,3 | uniq   # sorts by port and removes duplicate IPv4/IPv6 rows
 }
 
+print_urls() {   # prints the web addresses as a numbered list, one block per section (terminal view)
+  [ -f "$URLPY" ] && command -v python3 >/dev/null 2>&1 || return 0   # nothing to print without the finder or python
+  python3 "$URLPY" "$SELF" | awk -F'\t' '$1!=sec{sec=$1; printf "\n%s\n%-4s %-52s %s\n", sec, "#", "URL", "APPLICATION"} {n++; printf "%-4s %-52s %s\n", n, $2, $3}'   # numbers the rows and starts a block at each new section
+}
+
 SELF="$(readlink -f "$0")"   # full path of this script
 PYGUI="$(dirname "$SELF")/showPortsWidgetWindow.py"   # the window program written in Python
 K8SPY="$(dirname "$SELF")/showPortsWidgetK8s.py"   # the program that lists the cluster-internal Kubernetes services
+URLPY="$(dirname "$SELF")/showPortsWidgetUrls.py"   # the program that finds the web addresses
 if [ "$1" = "--rows" ]; then collect_rows; exit 0; fi   # tab-separated rows for the window program (no lock needed)
 if [ "$1" = "--k8s-rows" ]; then [ -f "$K8SPY" ] && python3 "$K8SPY"; exit 0; fi   # tab-separated Kubernetes rows for the window program
+if [ "$1" = "--url-rows" ]; then [ -f "$URLPY" ] && python3 "$URLPY" "$SELF"; exit 0; fi   # tab-separated web address rows for the window program
+if [ "$1" = "--urls" ]; then echo "WEB ADDRESSES (web pages first, APIs and metrics last)"; print_urls; exit 0; fi   # terminal view of the web addresses only
 HAVE_PY=0   # becomes 1 when the Python window can be used
 [ -f "$PYGUI" ] && python3 -c 'import gi; gi.require_version("Gtk","3.0"); from gi.repository import Gtk' >/dev/null 2>&1 && HAVE_PY=1   # needs the file and the PyGObject and GTK 3 libraries
 if [ "$1" = "--text" ] || { [ "$HAVE_PY" = 0 ] && ! command -v zenity >/dev/null 2>&1; }; then   # terminal mode, or no window program available
@@ -84,6 +92,7 @@ if [ "$1" = "--text" ] || { [ "$HAVE_PY" = 0 ] && ! command -v zenity >/dev/null
     echo; echo "KUBERNETES-ONLY SERVICES (virtual ports, not reachable from outside)"   # title of the second table
     python3 "$K8SPY" | awk -F'\t' 'BEGIN{printf "%-22s %-44s %-22s %-34s %s\n","NAMESPACE","SERVICE","ADDRESS","PORTS","READY BACKENDS"} {printf "%-22s %-44s %-22s %-34s %s\n",$1,$2,$3,$4,$5}'   # prints the table
   fi   # end of the second table
+  echo; echo "WEB ADDRESSES (web pages first, APIs and metrics last)"; print_urls   # third table: the same list as --urls
   exit 0   # done in terminal mode
 fi   # end of terminal mode
 
