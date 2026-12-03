@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 # showPortsWidgetWindow.py: the window of showPortsWidget (read-only tables, sortable columns, port number search, three tabs)
 # usage: showPortsWidgetWindow.py /path/to/showPortsWidget.sh   (the shell script supplies the rows with --rows and --k8s-rows)
+import os   # builds file paths for the logo
 import subprocess   # runs the shell script that collects the ports
 import sys   # reads the command line
 import threading   # reads the data in the background so the window stays responsive
 import gi   # PyGObject, the Python binding of GTK
 gi.require_version("Gtk", "3.0")   # asks for GTK 3
-from gi.repository import Gtk, GLib   # GTK widgets and the GLib main loop helpers
+from gi.repository import Gtk, GLib, GdkPixbuf   # GTK widgets, the GLib main loop helpers and the image loader
 
 SCRIPT = sys.argv[1]   # path of showPortsWidget.sh, given by the shell script
 MAX_PORT = 65535   # highest valid port number
+LOGO_HEIGHT = 24   # height of the logo in pixels, about the height of the capital letters of the first line
 HEADERS = ["Port", "Proto", "Reachable from", "Program", "Purpose"]   # column titles of tab 1
 K8S_HEADERS = ["Namespace", "Service", "Address", "Ports", "Ready backends"]   # column titles of tab 2
 TIPS = [   # plain-language explanation of each column of tab 1
@@ -46,6 +48,13 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         super().__init__(title="Ports in use")   # window with a first title
         self.set_default_size(1280, 620)   # starting size, wide enough for all column titles
         self.connect("destroy", Gtk.main_quit)   # closing the window ends the program
+        self.header = Gtk.HeaderBar()   # the title bar, drawn by the program so that the logo can sit at its left
+        self.header.set_show_close_button(True)   # keeps the close, minimize and maximize buttons
+        self.header.set_title("Ports in use")   # the first title
+        logo = self.load_logo()   # the small logo, or None when no logo file exists
+        if logo is not None:   # only when a logo was found
+            self.header.pack_start(logo)   # logo at the left of the title bar
+        self.set_titlebar(self.header)   # uses this bar as the title bar of the window
         self.total = 0   # number of port rows read (tab 1)
         self.total_k8s = 0   # number of Kubernetes service rows read (tab 2)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)   # vertical layout
@@ -111,6 +120,24 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         scroll.set_vexpand(True)   # the table takes all free height
         scroll.add(view)   # puts the table inside
         return flt, scroll   # hands both back
+
+    def set_title(self, title):   # keeps the window title and the visible title of the header bar the same
+        super().set_title(title)   # the normal window title, used by the task list
+        self.header.set_title(title)   # the title shown in the middle of the title bar
+
+    def load_logo(self):   # loads logo.svg (or logo.png) at a small height; returns an image widget or None
+        here = os.path.dirname(os.path.realpath(__file__))   # folder of the program files
+        config = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "showPortsWidget")   # local config folder
+        for folder in (here, config):   # tries the program folder first, then the local config folder
+            for name in ("logo.svg", "logo.png"):   # svg is preferred
+                logo_path = os.path.join(folder, name)   # full path of the candidate file
+                if os.path.isfile(logo_path):   # only when the file exists
+                    try:   # a broken file must not stop the window
+                        pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(logo_path, -1, LOGO_HEIGHT, True)   # scales to the height and keeps the proportions
+                    except GLib.Error:   # unreadable or unsupported file
+                        continue   # tries the next candidate
+                    return Gtk.Image.new_from_pixbuf(pix)   # the image widget
+        return None   # no logo found: the window looks as before
 
     def build_urls_page(self):   # builds the third tab: a search box and a tree of web addresses
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)   # vertical layout of the tab
