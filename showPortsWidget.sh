@@ -75,7 +75,7 @@ collect_rows() {   # prints one tab-separated line per listening port: port, pro
 
 print_urls() {   # prints the web addresses as a numbered list, one block per section (terminal view)
   [ -f "$URLPY" ] && command -v python3 >/dev/null 2>&1 || return 0   # nothing to print without the finder or python
-  python3 "$URLPY" "$SELF" | awk -F'\t' '$1!=sec{sec=$1; printf "\n%s\n%-4s %-52s %s\n", sec, "#", "URL", "APPLICATION"} {n++; printf "%-4s %-52s %s\n", n, $2, $3}'   # numbers the rows and starts a block at each new section
+  python3 "$URLPY" "$SELF" | awk -F'\t' '$1!=sec{sec=$1; printf "\n%s\n%-4s %-52s %-11s %s\n", sec, "#", "URL", "WHERE", "APPLICATION"} {n++; printf "%-4s %-52s %-11s %s\n", n, $2, $4, $3}'   # numbers the rows and starts a block at each new section
 }
 
 SELF="$(readlink -f "$0")"   # full path of this script
@@ -85,7 +85,7 @@ URLPY="$(dirname "$SELF")/showPortsWidgetUrls.py"   # the program that finds the
 if [ "$1" = "--rows" ]; then collect_rows; exit 0; fi   # tab-separated rows for the window program (no lock needed)
 if [ "$1" = "--k8s-rows" ]; then [ -f "$K8SPY" ] && python3 "$K8SPY"; exit 0; fi   # tab-separated Kubernetes rows for the window program
 if [ "$1" = "--url-rows" ]; then [ -f "$URLPY" ] && python3 "$URLPY" "$SELF"; exit 0; fi   # tab-separated web address rows for the window program
-if [ "$1" = "--urls" ]; then echo "WEB ADDRESSES (web pages first, APIs and metrics last)"; print_urls; exit 0; fi   # terminal view of the web addresses only
+if [ "$1" = "--urls" ]; then echo "WEB ADDRESSES (web pages first, program ports last)"; print_urls; exit 0; fi   # terminal view of the web addresses only
 HAVE_PY=0   # becomes 1 when the Python window can be used
 [ -f "$PYGUI" ] && python3 -c 'import gi; gi.require_version("Gtk","3.0"); from gi.repository import Gtk' >/dev/null 2>&1 && HAVE_PY=1   # needs the file and the PyGObject and GTK 3 libraries
 if [ "$1" = "--text" ] || { [ "$HAVE_PY" = 0 ] && ! command -v zenity >/dev/null 2>&1; }; then   # terminal mode, or no window program available
@@ -94,7 +94,7 @@ if [ "$1" = "--text" ] || { [ "$HAVE_PY" = 0 ] && ! command -v zenity >/dev/null
     echo; echo "KUBERNETES-ONLY SERVICES (virtual ports, not reachable from outside)"   # title of the second table
     python3 "$K8SPY" | awk -F'\t' 'BEGIN{printf "%-22s %-44s %-22s %-34s %s\n","NAMESPACE","SERVICE","ADDRESS","PORTS","READY BACKENDS"} {printf "%-22s %-44s %-22s %-34s %s\n",$1,$2,$3,$4,$5}'   # prints the table
   fi   # end of the second table
-  echo; echo "WEB ADDRESSES (web pages first, APIs and metrics last)"; print_urls   # third table: the same list as --urls
+  echo; echo "WEB ADDRESSES (web pages first, program ports last)"; print_urls   # third table: the same list as --urls
   exit 0   # done in terminal mode
 fi   # end of terminal mode
 
