@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 Shrinivas Kodati
+# SPDX-License-Identifier: Apache-2.0
 # showPortsWidgetUrls.py: finds the web addresses on this machine; prints section, URL and application, one tab-separated line each (read-only)
 # usage: showPortsWidgetUrls.py /path/to/showPortsWidget.sh   (the shell script supplies the ports with --rows and the Kubernetes services with --k8s-rows)
 import concurrent.futures   # runs the probes in parallel so the list is quick
