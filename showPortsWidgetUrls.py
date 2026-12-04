@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Shrinivas Kodati
 # SPDX-License-Identifier: Apache-2.0
-# showPortsWidgetUrls.py: finds the web addresses on this machine; prints section, URL and application, one tab-separated line each (read-only)
+# showPortsWidgetUrls.py: finds the web addresses on this machine; prints section, URL, application and where it runs, one tab-separated line each (read-only)
 # usage: showPortsWidgetUrls.py /path/to/showPortsWidget.sh   (the shell script supplies the ports with --rows and the Kubernetes services with --k8s-rows)
 import concurrent.futures   # runs the probes in parallel so the list is quick
 import http.client   # plain HTTP client of the standard library
@@ -13,7 +13,9 @@ import sys   # reads the command line
 SCRIPT = sys.argv[1]   # path of showPortsWidget.sh
 IPV4 = re.compile(r"^[0-9]{1,3}(\.[0-9]{1,3}){3}$")   # an IPv4 number made of four parts, the form of a Kubernetes service address
 REDIRECTS = (301, 302, 303, 307, 308)   # HTTP answers that send the browser to another page
-ORDER = ["Docker containers", "Kubernetes services", "This system", "APIs and metrics"]   # order of the sections
+PORTS = "Program ports, not web pages"   # name of the section for addresses that answer over HTTP but not with a web page
+WHERE = {"Docker containers": "Docker", "Kubernetes services": "Kubernetes", "This system": "This system"}   # where an address runs, taken from the section it was found in
+ORDER = ["Docker containers", "Kubernetes services", "This system", PORTS]   # order of the sections
 LOCAL_TLS = ssl.create_default_context()   # TLS settings for the local probes
 LOCAL_TLS.check_hostname = False   # local services use self-signed certificates, so the name cannot match
 LOCAL_TLS.verify_mode = ssl.CERT_NONE   # the certificate is not checked; only local addresses are probed and nothing secret is sent
@@ -62,7 +64,7 @@ def fetch(scheme, host, port):   # sends one read-only request; returns (status,
     finally:   # always
         conn.close()   # closes the connection
 
-def probe(item):   # tries one address; returns (section, URL, application) or None
+def probe(item):   # tries one address; returns (section, URL, application, where) or None
     section, url, app, host, port = item   # unpacks the candidate
     scheme = "http"   # first try without TLS
     try:   # network errors are normal here
@@ -84,11 +86,11 @@ def probe(item):   # tries one address; returns (section, URL, application) or N
     status, ctype, body = result   # unpacks the answer
     html = "text/html" in ctype or body.lstrip()[:15].lower().startswith((b"<!doctype html", b"<html"))   # does the answer look like a web page
     if status in REDIRECTS or (status == 200 and html):   # a redirect or a page: a web page
-        return (section, url, app)   # listed in its own section
-    return ("APIs and metrics", url, app)   # a valid HTTP answer that is not a page
+        return (section, url, app, WHERE[section])   # listed in its own section, with where it runs
+    return (PORTS, url, app, WHERE[section])   # a valid HTTP answer that is not a page: a program port, still marked with where it runs
 
 with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:   # up to 16 probes at the same time
     results = [r for r in pool.map(probe, candidates()) if r]   # keeps only the addresses that answered with HTTP
 results.sort(key=lambda r: (ORDER.index(r[0]), r[2].lower(), r[1]))   # by section, then application name, then URL
 for r in results:   # one line per address
-    print("\t".join(r))   # section, URL, application
+    print("\t".join(r))   # section, URL, application, where
