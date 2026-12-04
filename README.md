@@ -15,9 +15,9 @@ A small desktop window that lists every network port your Linux machine is liste
 |---|---|---|
 | Listening ports on this system | Real ports this system listens on, from Docker, Kubernetes (k3s), Tailscale and the system (columns above) | Yes |
 | Kubernetes-only services (virtual ports) | Services with a private (virtual) address that exist only inside Kubernetes. Columns: Namespace, Service, Address, Ports, Ready backends (running copies ready to answer; 0 means nobody stands behind the service) | No, they open no real port |
-| Web addresses | Addresses that answer as a web server, in sections: Docker containers, Kubernetes services, This system, and APIs and metrics (answers that are not a normal page, such as plain text or a login error; closed by default). Columns: Section / #, URL, Open (icon that opens the address in your browser), Application, Edit (pencil), My Notes | Both kinds |
+| Web addresses | Addresses that answer as a web server, in sections: Docker containers, Kubernetes services, This system, and Program ports, not web pages (addresses that answer with plain text or an error instead of a web page, meant for other programs; closed by default; they get a document icon instead of the browser icon). Columns: Section / #, URL, Open (icon that opens the address in your browser), Where (Docker, Kubernetes or This system), Application, Edit (pencil), My Notes | Both kinds |
 
-Rest the mouse on a column title, a tab name, a pencil icon or the search box for a plain-language explanation.
+Rest the mouse on a column title, a tab name, a browser or document icon, a pencil icon, the Program ports heading, a note that is cut off or the search box for a plain-language explanation.
 
 ## Use
 
@@ -41,7 +41,7 @@ To create a desktop icon and a menu entry for this tool only, run `./install.sh`
 
 Create `~/.config/showPortsWidget/knownPorts.conf` with one line per port, `port|purpose`, for example `8080|My test web server`. This file stays on your machine.
 
-In the Web addresses tab, click the pencil in the Edit column to write a note for an address (up to 250 characters; Enter saves, Esc cancels). Notes are saved in a `myData` folder next to the tool and are tied to the application name and port, so they survive when a Kubernetes address changes. The folder is excluded by `.gitignore`, so your notes never go to Git. Notes are stored as plain text: do not put passwords or other secrets in them.
+In the Web addresses tab, click the pencil in the Edit column to write a note for an address (up to 250 characters; Enter saves, Esc cancels). A note that is longer than its column shows in full when you rest the mouse on it. Notes are saved in a `myData` folder next to the tool and are tied to the application name and port, so they survive when a Kubernetes address changes. The folder is excluded by `.gitignore`, so your notes never go to Git. Notes are stored as plain text: do not put passwords or other secrets in them.
 
 ## Limits
 
@@ -49,7 +49,7 @@ Without admin rights the Program column shows "hidden (needs admin)" for ports o
 
 The Kubernetes-only tab reads the cluster with `kubectl` (read-only, using your own `~/.kube/config` when `KUBECONFIG` is not set). If the cluster is stopped or not reachable, the tab shows a notice instead of rows.
 
-The web address finder only tries addresses of this machine, its containers and its Kubernetes services. Each one gets a plain web request first and, if that fails, an encrypted one without a certificate check, because local services often use self-signed certificates. A page counts as a web page when it answers with HTML or a redirect; any other valid answer goes to "APIs and metrics"; no answer means it is not listed.
+The web address finder only tries addresses of this machine, its containers and its Kubernetes services. Each one gets a plain web request first and, if that fails, an encrypted one without a certificate check, because local services often use self-signed certificates. A page counts as a web page when it answers with HTML or a redirect; any other valid answer goes to "Program ports, not web pages"; no answer means it is not listed. Only the main address (`/`) of each port is tried, so a web interface that answers "not found" there would also land in Program ports. For example, a management tool has a web interface (a web page) and may also have an internal agent port (a program port).
 
 ## Platforms
 
