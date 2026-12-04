@@ -65,4 +65,4 @@ The logo in `assets/logo.svg` was generated with an AI tool from the author's ow
 
 ## License
 
-MIT, see `LICENSE`.
+Apache License 2.0, see `LICENSE` and `NOTICE`.
