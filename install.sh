@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright 2026 Shrinivas Kodati
+# SPDX-License-Identifier: Apache-2.0
 # install.sh: creates the desktop icon and menu entry of showPortsWidget (this tool's own launcher only)
 # usage: install.sh [--dry-run] [--no-desktop] [--remove]
 

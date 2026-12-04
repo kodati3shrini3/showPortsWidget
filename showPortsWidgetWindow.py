@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 Shrinivas Kodati
+# SPDX-License-Identifier: Apache-2.0
 # showPortsWidgetWindow.py: the window of showPortsWidget (read-only tables, sortable columns, port number search, three tabs)
 # usage: showPortsWidgetWindow.py /path/to/showPortsWidget.sh   (the shell script supplies the rows with --rows and --k8s-rows)
 import os   # builds file paths for the logo
