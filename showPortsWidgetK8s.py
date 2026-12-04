@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 Shrinivas Kodati
+# SPDX-License-Identifier: Apache-2.0
 # showPortsWidgetK8s.py: prints the cluster-internal (ClusterIP) Kubernetes services, one tab-separated line each (read-only, standard library only)
 # columns: namespace, service, address, ports, ready backends
 import json   # reads the JSON that kubectl prints

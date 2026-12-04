@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright 2026 Shrinivas Kodati
+# SPDX-License-Identifier: Apache-2.0
 # showPortsWidget.sh: lists every port this machine listens on, who can reach it, which program owns it and what it is for (read-only)
 # usage: showPortsWidget.sh [--text | --urls]    (--text prints the tables in the terminal instead of opening a window; --urls prints only the web addresses)
 
