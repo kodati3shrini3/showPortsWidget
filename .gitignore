@@ -15,3 +15,5 @@ __pycache__/
 !assets/logo.svg
 # My own notes and personal files stay on this machine and never go to the public repo
 myData/
+# The local port register stays on this machine and never goes to the public repo
+portsRegister.conf
