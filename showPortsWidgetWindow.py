@@ -48,6 +48,10 @@ TIP_PAGE = "Open in your browser"   # tooltip of the Open icon of a web page
 TIP_PORT = "Opens in your browser, but this address answers with text or an error, not a web page."   # tooltip of the Open icon of a program port
 TIP_SECTION = "Addresses that answer with text or an error instead of a web page. They are meant for other programs, not for you. You can still open one, but expect text or an error."   # tooltip of the program ports heading
 URL_WIDTHS = [260, 340, 70, 120, 300, 60, 300]   # starting widths of the seven columns of tab 3 (Where is wider now)
+RESERVED_TITLE = "Reserved, not listening"   # start of the title of the section of registered ports that do not listen; must match the text built in fill_urls
+RESERVED_WHERE = {"host": "This system", "docker": "Docker", "k3s-forward": "K3s forward"}   # words for the Where column of a registered port
+GREY = "#8a8a8a"   # text colour of the rows of registered ports that do not listen
+TIP_RESERVED = "Ports from your own port register (portsRegister.conf) that nothing listens on right now. They are kept for a stopped or planned app, so do not give them to another app."   # tooltip of the reserved heading
 URL_TIPS = [   # plain-language explanation of each column of tab 3
     "A section title with the number of addresses in it, or the running number of an address. Click the arrow at the left of a title to open or close the section.",   # Section / #
     "The address to type into a browser on this machine. localhost means this machine. A number such as 10.x.x.x is a private Kubernetes address that works only here. https means the page needs a secure connection, so the browser may warn about its certificate.",   # URL
@@ -74,6 +78,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         self.set_titlebar(self.header)   # uses this bar as the title bar of the window
         self.total = 0   # number of port rows read (tab 1)
         self.total_k8s = 0   # number of Kubernetes service rows read (tab 2)
+        self.total_reserved = 0   # number of registered ports that do not listen, shown grey in tab 1
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)   # vertical layout
         box.set_border_width(10)   # space around the content
         self.add(box)   # puts the layout into the window
@@ -94,8 +99,8 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         row.pack_start(Gtk.Label(label="(0 to %d; shows ports that start with these digits)" % MAX_PORT), False, False, 0)   # explains the limit
         self.notebook = Gtk.Notebook()   # the two tabs
         box.pack_start(self.notebook, True, True, 0)   # the tabs take all free space
-        self.store = Gtk.ListStore(int, str, str, str, str)   # tab 1 data: the port as a number, then four texts
-        self.filter, page1 = self.make_table(self.store, HEADERS, [0, 1, 2, 3, 4], self.visible, TIPS)   # tab 1 table, sort by the shown columns
+        self.store = Gtk.ListStore(int, str, str, str, str, bool)   # tab 1 data: the port as a number, four texts, and a flag for a grey (registered but not listening) row
+        self.filter, page1 = self.make_table(self.store, HEADERS, [0, 1, 2, 3, 4], self.visible, TIPS, 5)   # tab 1 table, sort by the shown columns; column 5 of the data switches the grey text on
         tab1 = Gtk.Label(label="Listening ports on this system")   # title of tab 1
         tab1.set_tooltip_text(TAB_TIPS[0])   # explains tab 1
         self.notebook.append_page(page1, tab1)   # first tab
@@ -115,7 +120,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         buttons.pack_start(self.refresh_button, True, True, 0)   # adds it
         self.load()   # first reading
 
-    def make_table(self, store, headers, sort_ids, vis_func, tips):   # builds one filtered, sortable table; returns the filter and the scrollable widget
+    def make_table(self, store, headers, sort_ids, vis_func, tips, grey_col=None):   # builds one filtered, sortable table; returns the filter and the scrollable widget; grey_col is the data column that switches the grey text on
         flt = store.filter_new()   # a view of the data that hides rows that do not match
         flt.set_visible_func(vis_func)   # the rule for hiding rows
         srt = Gtk.TreeModelSort(model=flt)   # a sortable view on top of the filtered one
@@ -123,7 +128,11 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         view = Gtk.TreeView(model=srt)   # the table widget
         view.set_grid_lines(Gtk.TreeViewGridLines.HORIZONTAL)   # thin lines between rows
         for i, title in enumerate(headers):   # one column per header
-            col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=i)   # shows model column i as text
+            renderer = Gtk.CellRendererText()   # draws the text of this column
+            col = Gtk.TreeViewColumn(title, renderer, text=i)   # shows model column i as text
+            if grey_col is not None:   # this table has grey rows
+                renderer.set_property("foreground", GREY)   # the grey colour
+                col.add_attribute(renderer, "foreground-set", grey_col)   # the colour is used only for rows whose flag is True
             col.set_sort_column_id(sort_ids[i])   # clicking the title sorts by this model column
             col.set_resizable(True)   # the user can drag the column width
             label = Gtk.Label(label=title)   # the visible column title
@@ -174,7 +183,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         row.pack_start(self.url_entry, False, False, 0)   # adds the box to the row
         self.url_status = Gtk.Label(label="", xalign=0)   # status text next to the box
         row.pack_start(self.url_status, True, True, 0)   # takes the free width
-        self.url_store = Gtk.TreeStore(str, str, str, bool, int, str, bool, str, str, str)   # data: first column text, URL, application, flag for a section row, font weight, the name of the Open icon, whether the note can be edited, the note
+        self.url_store = Gtk.TreeStore(str, str, str, bool, int, str, bool, str, str, str, bool)   # data: first column text, URL, application, flag for a section row, font weight, the name of the Open icon, whether the note can be edited, the note, the edit icon, where, and a flag for a grey (registered but not listening) row
         self.url_filter = self.url_store.filter_new()   # a view that hides rows that do not match the search
         self.url_filter.set_visible_func(self.visible_url)   # the rule for hiding rows
         self.url_view = Gtk.TreeView(model=self.url_filter)   # the tree widget; the arrow of a section sits at the left of its title
@@ -188,15 +197,20 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
             elif i == 6:   # the My Notes column can be edited
                 renderer = Gtk.CellRendererText()   # draws and edits text
                 renderer.set_property("ellipsize", Pango.EllipsizeMode.END)   # a note that is too long for the column ends with ...
+                renderer.set_property("foreground", GREY)   # the grey colour for registered ports that do not listen
                 renderer.connect("editing-started", self.on_note_editing_started)   # sets the character limit when editing starts
                 renderer.connect("edited", self.on_note_edited)   # saves the note when Enter is pressed
                 renderer.connect("editing-canceled", self.on_note_edit_canceled)   # locks the cell again when Esc is pressed or the focus is lost
                 col = Gtk.TreeViewColumn(title, renderer, text=URL_MODEL_COLS[i], weight=4, editable=6)   # shows data column 7; only rows that allow it can be edited
+                col.add_attribute(renderer, "foreground-set", 10)   # the grey colour is used only for rows whose flag (data column 10) is True
                 self.notes_column = col   # remembered, so a click on a pencil can start editing in this column
                 self.url_view.set_has_tooltip(True)   # lets the tree show tooltips for its cells
                 self.url_view.connect("query-tooltip", self.on_url_tooltip)   # asks for the pencil tooltip when the mouse rests on a cell
             else:   # all other columns show text
-                col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=URL_MODEL_COLS[i], weight=4)   # shows the data column as text, bold for section rows
+                renderer = Gtk.CellRendererText()   # draws the text of this column
+                renderer.set_property("foreground", GREY)   # the grey colour for registered ports that do not listen
+                col = Gtk.TreeViewColumn(title, renderer, text=URL_MODEL_COLS[i], weight=4)   # shows the data column as text, bold for section rows
+                col.add_attribute(renderer, "foreground-set", 10)   # the grey colour is used only for rows whose flag (data column 10) is True
             col.set_resizable(True)   # the user can drag the column width
             col.set_min_width(URL_WIDTHS[i])   # a sensible starting width
             col.set_expand(i == len(URL_HEADERS) - 1)   # the last column takes the spare width
@@ -250,8 +264,12 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         if row[3]:   # a section row
             if title == URL_HEADERS[0] and row[0].startswith(PORTS_TITLE):   # the title of the program ports section
                 tip = TIP_SECTION   # explains the section
+            elif title == URL_HEADERS[0] and row[0].startswith(RESERVED_TITLE):   # the title of the reserved section
+                tip = TIP_RESERVED   # explains the section
             else:   # other section rows have no tooltip
                 return False   # no tooltip
+        elif row[10] and title in (URL_HEADERS[2], URL_HEADERS[5]):   # a reserved row has nothing to open and nothing to edit
+            return False   # no tooltip
         elif title == URL_HEADERS[2]:   # the Open column of an address row
             tip = TIP_PORT if row[5] == self.text_icon else TIP_PAGE   # different words for program ports and web pages
         elif title == URL_HEADERS[5]:   # the Edit column of an address row
@@ -347,6 +365,8 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         row = self.url_filter[self.url_filter.get_iter(path)]   # the data of the clicked row
         if row[3]:   # a section title has nothing to open
             return False   # normal behaviour
+        if row[10]:   # a registered port that does not listen has nothing to open and no note of its own
+            return True   # the click is handled by doing nothing
         if title == URL_HEADERS[5]:   # the pencil was clicked
             GLib.idle_add(self.start_note_edit, path.copy())   # starts editing a moment later, after this click is fully handled
             return True   # the click is handled
@@ -391,7 +411,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         self.url_view.collapse_all()   # closes everything first
         it = self.url_filter.get_iter_first()   # first section
         while it is not None:   # goes through all sections
-            if not self.url_filter[it][0].startswith(PORTS_TITLE):   # every section except the program ports one
+            if not self.url_filter[it][0].startswith((PORTS_TITLE, RESERVED_TITLE)):   # every section except the program ports and the reserved ones
                 self.url_view.expand_row(self.url_filter.get_path(it), False)   # opens it
             it = self.url_filter.iter_next(it)   # next section
 
@@ -401,9 +421,13 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
             uout = subprocess.run([SCRIPT, "--url-rows"], capture_output=True, text=True, timeout=90).stdout   # asks the shell script for the web address rows
         except Exception:   # any failure
             uout = ""   # shows an empty tree
-        GLib.idle_add(self.fill_urls, uout)   # hands the result to the window thread
+        try:   # the register might be slow or missing
+            rout = subprocess.run([SCRIPT, "--register-rows"], capture_output=True, text=True, timeout=20).stdout   # asks the shell script for the registered ports that do not listen
+        except Exception:   # any failure
+            rout = ""   # no reserved rows
+        GLib.idle_add(self.fill_urls, uout, rout)   # hands the results to the window thread
 
-    def fill_urls(self, uout):   # runs in the window thread: fills tab 3
+    def fill_urls(self, uout, rout):   # runs in the window thread: fills tab 3; uout holds the web addresses, rout the registered ports that do not listen
         self.url_store.clear()   # removes the old rows
         self.notes = self.load_notes()   # reads the saved notes again, so that Refresh also shows changes made by hand in the file
         groups = []   # list of [section name, list of (URL, application)] in the order received
@@ -415,16 +439,30 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
                 groups[-1][1].append((f[1], f[2], f[3]))   # adds the address to the current group
         n = 0   # running number of the addresses
         for section, items in groups:   # one section row per group
-            parent = self.url_store.append(None, ["%s (%d)" % (section, len(items)), "", "", True, 700, "", False, "", "", ""])   # section row, bold, with its count, nothing to open, nothing to edit
+            parent = self.url_store.append(None, ["%s (%d)" % (section, len(items)), "", "", True, 700, "", False, "", "", "", False])   # section row, bold, with its count, nothing to open, nothing to edit, not grey
             for url, app, where in items:   # the addresses of the section
                 n += 1   # counts it
-                self.url_store.append(parent, [str(n), url, app, False, 400, (self.text_icon if section.startswith(PORTS_TITLE) else self.open_icon), False, self.notes.get(self.note_key(app, url), ""), self.edit_icon, where])   # address row below its section, with the Open icon and its saved note
+                self.url_store.append(parent, [str(n), url, app, False, 400, (self.text_icon if section.startswith(PORTS_TITLE) else self.open_icon), False, self.notes.get(self.note_key(app, url), ""), self.edit_icon, where, False])   # address row below its section, with the Open icon and its saved note
+        reserved = []   # the registered ports that do not listen: port, owner, bind, where, status, reason
+        notice = ""   # a notice from the register, for example skipped lines
+        for line in rout.splitlines():   # one line per registered port that does not listen
+            f = line.split("\t")   # splits into cells
+            if f[0] == "NOTE" and len(f) >= 2:   # a notice
+                notice = " " + f[1] + "."   # remembered for the status line
+            elif len(f) == 6 and f[0].isdigit():   # a complete line
+                reserved.append(f)   # remembers it
+        if reserved:   # something is registered but nothing listens on it
+            parent = self.url_store.append(None, ["%s (%d)" % (RESERVED_TITLE, len(reserved)), "", "", True, 700, "", False, "", "", "", False])   # section row, bold, with its count
+            for i, f in enumerate(reserved, 1):   # one grey row per registered port
+                kind = "Reserved" if f[4] == "reserved" else "Registered, not running"   # words for the two statuses
+                self.url_store.append(parent, ["R%d" % i, "port %s, not listening" % f[0], f[1], False, 400, "", False, ("%s - %s" % (kind, f[5])) if f[5] else kind, "", RESERVED_WHERE.get(f[3], f[3]), True])   # no Open icon and no pencil; the Notes column shows the status and the reason; grey
+        tail = (" %d reserved (grey) at the end." % len(reserved) if reserved else "") + notice   # extra words for the status line
         self.url_filter.refilter()   # applies the current search to the new rows
         self.on_url_search(self.url_entry)   # opens the sections the right way for the current search
         if n:   # something was found
-            self.url_status.set_text("%d addresses in %d sections. Web pages come first; program ports (not web pages) are closed at the end." % (n, len(groups)))   # summary
+            self.url_status.set_text("%d addresses in %d sections. Web pages come first; program ports (not web pages) are closed at the end.%s" % (n, len(groups), tail))   # summary
         else:   # nothing was found
-            self.url_status.set_text("No web addresses found.")   # tells the user
+            self.url_status.set_text("No web addresses found." + tail)   # tells the user
         return False   # run this idle function only once
 
     def on_insert(self, entry, text, length, position):   # called before text is inserted into the search box
@@ -450,10 +488,10 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
 
     def update_title(self):   # shows how many rows are listed in each tab
         if self.entry.get_text() == "":   # no search active
-            self.set_title("Ports in use (%d listening, %d inside Kubernetes)" % (self.total, self.total_k8s))   # plain counts
+            self.set_title("Ports in use (%d listening%s, %d inside Kubernetes)" % (self.total, (", %d reserved" % self.total_reserved) if self.total_reserved else "", self.total_k8s))   # plain counts; grey rows are counted apart
         else:   # search active
             shown_k = sum(1 for r in self.kfilter if not r[6])   # matching service rows (the notice row is not counted)
-            self.set_title("Ports in use (%d of %d, %d of %d inside Kubernetes)" % (len(self.filter), self.total, shown_k, self.total_k8s))   # shown out of total
+            self.set_title("Ports in use (%d of %d, %d of %d inside Kubernetes)" % (sum(1 for r in self.filter if not r[5]), self.total, shown_k, self.total_k8s))   # shown out of total
 
     def load(self):   # reads the data in the background
         self.refresh_button.set_sensitive(False)   # prevents a second reading at the same time
@@ -470,17 +508,29 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
             kout = subprocess.run([SCRIPT, "--k8s-rows"], capture_output=True, text=True, timeout=40).stdout   # asks the shell script for the Kubernetes rows
         except Exception:   # any failure
             kout = ""   # shows an empty table
-        GLib.idle_add(self.fill, out, kout)   # hands the results to the window thread
+        try:   # the register might be slow or missing
+            rout = subprocess.run([SCRIPT, "--register-rows"], capture_output=True, text=True, timeout=20).stdout   # asks the shell script for the registered ports that do not listen
+        except Exception:   # any failure
+            rout = ""   # no reserved rows
+        GLib.idle_add(self.fill, out, kout, rout)   # hands the results to the window thread
 
-    def fill(self, out, kout):   # runs in the window thread
+    def fill(self, out, kout, rout):   # runs in the window thread; out holds the port rows, kout the Kubernetes rows, rout the registered ports that do not listen
         self.store.clear()   # removes the old port rows
         n = 0   # port row counter
         for line in out.splitlines():   # one line per port
             f = line.split("\t")   # splits into cells
             if len(f) == 5 and f[0].isdigit():   # only complete lines with a numeric port
-                self.store.append([int(f[0]), f[1], f[2], f[3], f[4]])   # adds the row
+                self.store.append([int(f[0]), f[1], f[2], f[3], f[4], False])   # adds the row; it is not grey
                 n += 1   # counts it
         self.total = n   # remembers the total
+        r = 0   # counter of grey rows
+        for line in rout.splitlines():   # one line per registered port that does not listen
+            f = line.split("\t")   # splits into cells
+            if len(f) == 6 and f[0].isdigit():   # a complete line: port, owner, bind, where, status, reason (notice lines start with NOTE and are shown in tab 3)
+                kind = "Reserved for" if f[4] == "reserved" else "Registered, not running:"   # words for the two statuses
+                self.store.append([int(f[0]), "-", "not listening", "-", "%s %s (%s)%s" % (kind, f[1], RESERVED_WHERE.get(f[3], f[3]), (" - " + f[5]) if f[5] else ""), True])   # a grey row
+                r += 1   # counts it
+        self.total_reserved = r   # remembers how many grey rows there are
         self.kstore.clear()   # removes the old Kubernetes rows
         k = 0   # service row counter
         for line in kout.splitlines():   # one line per service

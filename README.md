@@ -37,6 +37,21 @@ To create a desktop icon and a menu entry for this tool only, run `./install.sh`
 | `docker`, `kubectl` | Optional: container and service names as purposes, and the Kubernetes-only services tab |
 | `python3` | The web address finder of the third tab |
 
+## Port register (optional)
+
+Create `~/.config/showPortsWidget/portsRegister.conf` with one line per port: `port|owner|bind|where|status|reason`. The file stays on your machine and is never part of this repository; `portsRegister.example.conf` shows the format with made-up entries. Blank lines and lines starting with `#` are ignored.
+
+| Field | Meaning |
+|---|---|
+| port | 1 to 65535 |
+| owner | The app that owns the port (a container name, a service name or a program name) |
+| bind | Where it should listen: `loopback` (this machine only), `all`, or a specific address |
+| where | `host`, `docker` (published by Docker), `k3s-forward` (a kubectl port-forward) or `clusterip` (exists only inside Kubernetes, so it cannot clash with a host port) |
+| status | `active` (in use), `reserved` (kept free for a planned use) or `retired` (free again) |
+| reason | A short text |
+
+Registered ports that nothing listens on appear as grey rows in the first and the third tab, so a stopped app's port is not mistaken for a free one. `./showPortsWidget.sh --register-lint` checks the file and reports skipped lines and ports that have two owners.
+
 ## Your own notes (optional)
 
 Create `~/.config/showPortsWidget/knownPorts.conf` with one line per port, `port|purpose`, for example `8080|My test web server`. This file stays on your machine.
