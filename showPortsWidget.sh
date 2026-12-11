@@ -2,7 +2,7 @@
 # Copyright 2026 Shrinivas Kodati
 # SPDX-License-Identifier: Apache-2.0
 # showPortsWidget.sh: lists every port this machine listens on, who can reach it, which program owns it and what it is for (read-only)
-# usage: showPortsWidget.sh [--text | --urls | --register-lint]    (--text prints the tables in the terminal instead of opening a window; --urls prints only the web addresses; --register-lint checks your port register file)
+# usage: showPortsWidget.sh [--text | --urls | --register-lint | --conflicts]    (--text prints the tables in the terminal instead of opening a window and ends with exit code 3 when a port conflict exists; --urls prints only the web addresses; --register-lint checks your port register file; --conflicts prints only the port conflicts, exit code 3 when there is one)
 
 for TOOL in ss awk sort; do   # checks every tool this widget needs
   if ! command -v "$TOOL" >/dev/null 2>&1; then   # a tool is missing
@@ -88,10 +88,19 @@ if [ "$1" = "--k8s-rows" ]; then [ -f "$K8SPY" ] && python3 "$K8SPY"; exit 0; fi
 if [ "$1" = "--url-rows" ]; then [ -f "$URLPY" ] && python3 "$URLPY" "$SELF"; exit 0; fi   # tab-separated web address rows for the window program
 if [ "$1" = "--register-rows" ]; then [ -f "$REGPY" ] && python3 "$REGPY" --rows; exit 0; fi   # tab-separated rows of registered ports that do not listen, for the window program
 if [ "$1" = "--register-lint" ]; then [ -f "$REGPY" ] && python3 "$REGPY" --lint; exit $?; fi   # checks the port register file and reports problems
+if [ "$1" = "--conflicts" ]; then   # prints the port conflicts, one tab-separated line each: port, kind, text
+  if [ -f "$REGPY" ]; then collect_rows | python3 "$REGPY" --conflicts; exit "${PIPESTATUS[1]}"; fi   # the live rows are compared with the register; the exit code of the helper (3 = conflict) is passed on
+  exit 0   # without the helper there is nothing to compare
+fi   # end of the conflicts mode
 if [ "$1" = "--urls" ]; then echo "WEB ADDRESSES (web pages first, program ports last)"; print_urls; exit 0; fi   # terminal view of the web addresses only
 HAVE_PY=0   # becomes 1 when the Python window can be used
 [ -f "$PYGUI" ] && python3 -c 'import gi; gi.require_version("Gtk","3.0"); from gi.repository import Gtk' >/dev/null 2>&1 && HAVE_PY=1   # needs the file and the PyGObject and GTK 3 libraries
 if [ "$1" = "--text" ] || { [ "$HAVE_PY" = 0 ] && ! command -v zenity >/dev/null 2>&1; }; then   # terminal mode, or no window program available
+  TEXTRC=0   # exit code of the terminal mode; becomes 3 when a port conflict exists
+  if [ -f "$REGPY" ] && command -v python3 >/dev/null 2>&1; then   # the conflict table comes first, so it cannot be overlooked
+    CONF="$(collect_rows | python3 "$REGPY" --conflicts)"   # one line per conflict: port, kind, text
+    if [ -n "$CONF" ]; then TEXTRC=3; echo "PORT CONFLICTS - CHECK NOW"; echo "$CONF" | awk -F'\t' 'BEGIN{printf "%-6s %-9s %s\n","PORT","KIND","WHAT IS WRONG"} {printf "%-6s %-9s %s\n",$1,toupper($2),$3}'; echo; fi   # prints the table when there is at least one conflict
+  fi   # end of the conflict table
   collect_rows | awk -F'\t' 'BEGIN{printf "%-6s %-5s %-34s %-24s %s\n","PORT","PROTO","REACHABLE FROM","PROGRAM","PURPOSE"} {printf "%-6s %-5s %-34s %-24s %s\n",$1,$2,$3,$4,$5}'   # prints an aligned table
   if [ -f "$REGPY" ] && command -v python3 >/dev/null 2>&1; then   # extra table: ports of your register that do not listen right now
     RES="$(python3 "$REGPY" --rows | grep -v '^NOTE')"   # only the real rows, without notices
@@ -102,7 +111,7 @@ if [ "$1" = "--text" ] || { [ "$HAVE_PY" = 0 ] && ! command -v zenity >/dev/null
     python3 "$K8SPY" | awk -F'\t' 'BEGIN{printf "%-22s %-44s %-22s %-34s %s\n","NAMESPACE","SERVICE","ADDRESS","PORTS","READY BACKENDS"} {printf "%-22s %-44s %-22s %-34s %s\n",$1,$2,$3,$4,$5}'   # prints the table
   fi   # end of the second table
   echo; echo "WEB ADDRESSES (web pages first, program ports last)"; print_urls   # third table: the same list as --urls
-  exit 0   # done in terminal mode
+  exit "$TEXTRC"   # done in terminal mode; 3 when a port conflict was found, otherwise 0
 fi   # end of terminal mode
 
 LOCK="${XDG_RUNTIME_DIR:-/tmp}/showPortsWidget.lock"   # lock file: only one window at a time
