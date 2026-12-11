@@ -2,7 +2,7 @@
 # Copyright 2026 Shrinivas Kodati
 # SPDX-License-Identifier: Apache-2.0
 # showPortsWidgetRegister.py: reads your local port register and prints the registered ports that are not listening right now (read-only, standard library only)
-# usage: showPortsWidgetRegister.py [--rows | --lint]   (--rows prints one tab-separated line per reserved port; --lint checks the register file and prints problems)
+# usage: showPortsWidgetRegister.py [--rows | --lint | --conflicts]   (--rows prints one tab-separated line per reserved port; --lint checks the register file and prints problems; --conflicts reads the live port rows from the standard input and prints one line per port conflict)
 # file:  ~/.config/showPortsWidget/portsRegister.conf, one line per port: port|owner|bind|where|status|reason   (blank lines and lines starting with # are ignored)
 import os   # builds the file path and reads environment settings
 import re   # removes control characters from the text of the register
@@ -13,6 +13,8 @@ WHERES = ("host", "docker", "k3s-forward", "clusterip")   # allowed address spac
 STATUSES = ("active", "reserved", "retired")   # allowed intents: active = in use or meant to run, reserved = kept free for a planned use, retired = free again
 MAX_BYTES = 1000000   # reads at most 1 MB, like the notes file
 MAX_LINES = 5000   # and at most 5000 lines
+DEFINITE = ("Docker container ", "Kubernetes service ")   # beginnings of a Purpose text that names the owner exactly; other texts (a guess from the port number, a program name) are too vague to call a conflict
+CONFLICT_EXIT = 3   # exit code of --conflicts when at least one conflict exists
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")   # control characters (tab, line break and so on), removed so that a line cannot break the table format
 
 def register_path():   # where the register lives: next to knownPorts.conf, outside the repository
@@ -72,6 +74,43 @@ def conflicts(entries):   # ports that the register gives to more than one owner
             owners.setdefault(e["port"], set()).add(e["owner"])   # adds the owner of this port
     return sorted((p, sorted(o)) for p, o in owners.items() if len(o) > 1)   # only ports with two or more owners
 
+def parse_rows(text):   # turns the tab-separated rows of showPortsWidget.sh --rows into tuples (port, protocol, reachable from, program, purpose)
+    rows = []   # the result
+    for line in text.splitlines():   # one line per listening socket
+        f = line.split("\t")   # splits into cells
+        if len(f) == 5 and f[0].isascii() and f[0].isdigit():   # only complete lines with a numeric port
+            rows.append((int(f[0]), f[1], f[2], f[3], f[4]))   # keeps the row
+    return rows   # hands the rows back
+
+def find_conflicts(rows, entries):   # compares the live rows with the register; returns a sorted list of (port, kind, text); kinds: register, owner, programs
+    found = set()   # a set, so the same finding is never listed twice (for example tcp and udp rows)
+    for port, owners in conflicts(entries):   # the register gives one port to two owners
+        found.add((port, "register", "registered to %s" % " and ".join(owners)))   # a conflict inside the register itself
+    names = {}   # port -> registered owners that can occupy a host port
+    for e in entries:   # every valid register entry
+        if e["status"] != "retired" and e["where"] != "clusterip":   # retired rows and ClusterIP rows do not use a host port
+            names.setdefault(e["port"], set()).add(e["owner"])   # remembers the owner
+    programs = {}   # (port, protocol) -> program names that ss could see
+    for port, proto, reach, program, purpose in rows:   # every live socket
+        if program and not program.startswith("hidden"):   # a program name is only known for processes of the same user
+            programs.setdefault((port, proto), set()).add(program)   # remembers it
+        owners = names.get(port)   # who the register expects on this port
+        if owners and purpose.startswith(DEFINITE):   # the live owner is named exactly (Docker container or Kubernetes service)
+            text = (purpose + " " + program).lower()   # what the widget knows about the live owner
+            if not any(o.lower() in text for o in owners):   # none of the registered owners is the live owner
+                found.add((port, "owner", "registered for %s, but in use by %s" % (" or ".join(sorted(owners)), purpose)))   # a live conflict
+    for (port, proto), progs in programs.items():   # ports with several visible programs
+        if len(progs) > 1:   # two or more different programs on the same port and protocol
+            found.add((port, "programs", "two programs on %s port %d: %s" % (proto, port, ", ".join(sorted(progs)))))   # a live conflict
+    return sorted(found)   # stable order: by port, then kind
+
+def print_conflicts():   # reads the live rows from the standard input, prints one tab-separated line per conflict and returns the exit code
+    entries, problems, found = load(register_path())   # the register (it may be missing; then only live findings are possible)
+    result = find_conflicts(parse_rows(sys.stdin.read(MAX_BYTES)), entries)   # compares live rows and register
+    for port, kind, text in result:   # one line per conflict
+        print("%d\t%s\t%s" % (port, kind, clean(text)))   # port, kind, readable text
+    return CONFLICT_EXIT if result else 0   # 3 when there is a conflict, otherwise 0
+
 def print_rows():   # prints the registered ports that do not listen right now, one tab-separated line each
     entries, problems, found = load(register_path())   # reads the register
     if not found:   # no register file: the feature stays silent
@@ -105,8 +144,10 @@ if __name__ == "__main__":   # runs only when started as a program
     mode = sys.argv[1] if len(sys.argv) > 1 else "--rows"   # the mode; --rows is the default
     if mode == "--lint":   # check the file
         sys.exit(lint())   # prints the report and ends with its exit code
+    elif mode == "--conflicts":   # compare the live rows (standard input) with the register
+        sys.exit(print_conflicts())   # prints the conflicts and ends with their exit code
     elif mode == "--rows":   # print the reserved rows
         print_rows()   # prints them
     else:   # anything else
-        print("usage: showPortsWidgetRegister.py [--rows | --lint]", file=sys.stderr)   # tells the correct use
+        print("usage: showPortsWidgetRegister.py [--rows | --lint | --conflicts]", file=sys.stderr)   # tells the correct use
         sys.exit(2)   # exit code for a wrong command line
