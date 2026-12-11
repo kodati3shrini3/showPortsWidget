@@ -9,7 +9,7 @@ import sys   # reads the command line
 import threading   # reads the data in the background so the window stays responsive
 import gi   # PyGObject, the Python binding of GTK
 gi.require_version("Gtk", "3.0")   # asks for GTK 3
-from gi.repository import Gtk, GLib, GdkPixbuf, Pango   # GTK widgets, the GLib main loop helpers, the image loader and the text layout helpers
+from gi.repository import Gtk, Gdk, GLib, GdkPixbuf, Pango   # GTK widgets, the GLib main loop helpers, the image loader and the text layout helpers
 
 SCRIPT = sys.argv[1]   # path of showPortsWidget.sh, given by the shell script
 MAX_PORT = 65535   # highest valid port number
@@ -48,6 +48,38 @@ TIP_PAGE = "Open in your browser"   # tooltip of the Open icon of a web page
 TIP_PORT = "Opens in your browser, but this address answers with text or an error, not a web page."   # tooltip of the Open icon of a program port
 TIP_SECTION = "Addresses that answer with text or an error instead of a web page. They are meant for other programs, not for you. You can still open one, but expect text or an error."   # tooltip of the program ports heading
 URL_WIDTHS = [260, 340, 70, 120, 300, 60, 300]   # starting widths of the seven columns of tab 3 (Where is wider now)
+RESERVED_TITLE = "Reserved, not listening"   # start of the title of the section of registered ports that do not listen; must match the text built in fill_urls
+RESERVED_WHERE = {"host": "This system", "docker": "Docker", "k3s-forward": "K3s forward"}   # words for the Where column of a registered port
+GREY = "#8a8a8a"   # text colour of the rows of registered ports that do not listen
+RED = "#e53935"   # text colour of the rows that belong to a port conflict
+CHECK_SECONDS = 60   # how often the open window quietly checks for port conflicts
+CONFLICT_WORD = "\u26a0 CONFLICT: "   # written in front of the Purpose of every row of a conflicting port, so the warning does not depend on colour alone
+CONFLICT_TITLE = "Port conflicts, check now"   # start of the title of the conflict section of tab 3; must match the text built in fill_urls
+BAR_MAX = 4   # most conflicts named in the red bar
+BAR_CSS = b".conflictbar, .conflictbar * { background-image: none; background-color: #b71c1c; } .conflictbar label { color: #ffffff; font-weight: bold; }"   # style rules: solid red bar with white bold text, so the bar stands out in every desktop theme
+TIP_CONFLICT = "Two apps want the same port, or an app uses a port that your register gives to another app. Fix this before you start the app that fails. The affected rows are red in the other lists."   # tooltip of the conflict heading
+
+def colour(code):   # turns "#rrggbb" into a colour object that a table cell can use
+    rgba = Gdk.RGBA()   # an empty colour
+    rgba.parse(code)   # fills it from the text
+    return rgba   # hands it back
+
+GREY_RGBA = colour(GREY)   # grey as a colour object
+RED_RGBA = colour(RED)   # red as a colour object
+
+def parse_conflicts(text):   # turns the tab-separated output of --conflicts into a list of (port, kind, text)
+    found = []   # the result
+    for line in text.splitlines():   # one line per conflict
+        f = line.split("\t")   # splits into cells
+        if len(f) == 3 and f[0].isascii() and f[0].isdigit():   # only complete lines with a numeric port
+            found.append((int(f[0]), f[1], f[2]))   # keeps the conflict
+    return found   # hands the list back
+
+def url_port(url):   # the port written in an address, or 0 when there is none
+    host = url.split("://", 1)[-1].split("/")[0]   # host and port part of the address
+    tail = host.rsplit(":", 1)[-1]   # what follows the last colon
+    return int(tail) if ":" in host and tail.isdigit() else 0   # the number, or 0
+TIP_RESERVED = "Ports from your own port register (portsRegister.conf) that nothing listens on right now. They are kept for a stopped or planned app, so do not give them to another app."   # tooltip of the reserved heading
 URL_TIPS = [   # plain-language explanation of each column of tab 3
     "A section title with the number of addresses in it, or the running number of an address. Click the arrow at the left of a title to open or close the section.",   # Section / #
     "The address to type into a browser on this machine. localhost means this machine. A number such as 10.x.x.x is a private Kubernetes address that works only here. https means the page needs a secure connection, so the browser may warn about its certificate.",   # URL
@@ -74,9 +106,26 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         self.set_titlebar(self.header)   # uses this bar as the title bar of the window
         self.total = 0   # number of port rows read (tab 1)
         self.total_k8s = 0   # number of Kubernetes service rows read (tab 2)
+        self.total_reserved = 0   # number of registered ports that do not listen, shown grey in tab 1
+        self.conflicts = []   # the port conflicts found at the last check: (port, kind, text)
+        self.conflict_dialog = None   # the warning dialog that is open right now, if any
+        self.shown_key = frozenset()   # the conflicts the user was last warned about by a dialog
+        self.checking = False   # True while a quiet background check runs
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)   # vertical layout
         box.set_border_width(10)   # space around the content
         self.add(box)   # puts the layout into the window
+        self.bar = Gtk.InfoBar()   # a coloured bar at the top of the window
+        self.bar.set_message_type(Gtk.MessageType.ERROR)   # the red style of the desktop theme
+        self.bar.set_no_show_all(True)   # stays hidden until a conflict exists
+        css = Gtk.CssProvider()   # holds the style rules
+        css.load_from_data(BAR_CSS)   # reads the rules
+        self.bar.get_style_context().add_class("conflictbar")   # marks this bar, so only it gets the rules
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)   # applies the rules to this window
+        self.bar_label = Gtk.Label(label="", xalign=0)   # the text of the bar
+        self.bar_label.set_line_wrap(True)   # long texts continue on the next line
+        self.bar_label.show()   # the text is visible as soon as the bar is
+        self.bar.get_content_area().add(self.bar_label)   # puts the text into the bar
+        box.pack_start(self.bar, False, False, 0)   # the bar sits above everything else, so it cannot be overlooked
         info = Gtk.Label(label="Read-only lists. Click a column title to sort. Type a port number to search (first two tabs; the Web addresses tab has its own search).", xalign=0)   # instruction line
         box.pack_start(info, False, False, 0)   # adds it at the top
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)   # row for the search box
@@ -94,8 +143,8 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         row.pack_start(Gtk.Label(label="(0 to %d; shows ports that start with these digits)" % MAX_PORT), False, False, 0)   # explains the limit
         self.notebook = Gtk.Notebook()   # the two tabs
         box.pack_start(self.notebook, True, True, 0)   # the tabs take all free space
-        self.store = Gtk.ListStore(int, str, str, str, str)   # tab 1 data: the port as a number, then four texts
-        self.filter, page1 = self.make_table(self.store, HEADERS, [0, 1, 2, 3, 4], self.visible, TIPS)   # tab 1 table, sort by the shown columns
+        self.store = Gtk.ListStore(int, str, str, str, str, bool, Gdk.RGBA)   # tab 1 data: the port as a number, four texts, a flag for a grey (registered but not listening) row, and the text colour of the row (grey, red or none)
+        self.filter, page1 = self.make_table(self.store, HEADERS, [0, 1, 2, 3, 4], self.visible, TIPS, 6)   # tab 1 table, sort by the shown columns; column 5 of the data switches the grey text on
         tab1 = Gtk.Label(label="Listening ports on this system")   # title of tab 1
         tab1.set_tooltip_text(TAB_TIPS[0])   # explains tab 1
         self.notebook.append_page(page1, tab1)   # first tab
@@ -114,8 +163,9 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         self.refresh_button.connect("clicked", lambda b: self.load())   # reads everything again
         buttons.pack_start(self.refresh_button, True, True, 0)   # adds it
         self.load()   # first reading
+        GLib.timeout_add_seconds(CHECK_SECONDS, self.on_timer)   # from now on a quiet conflict check runs at a fixed interval
 
-    def make_table(self, store, headers, sort_ids, vis_func, tips):   # builds one filtered, sortable table; returns the filter and the scrollable widget
+    def make_table(self, store, headers, sort_ids, vis_func, tips, grey_col=None):   # builds one filtered, sortable table; returns the filter and the scrollable widget; grey_col is the data column that holds the text colour of the row (empty means the normal colour)
         flt = store.filter_new()   # a view of the data that hides rows that do not match
         flt.set_visible_func(vis_func)   # the rule for hiding rows
         srt = Gtk.TreeModelSort(model=flt)   # a sortable view on top of the filtered one
@@ -123,7 +173,10 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         view = Gtk.TreeView(model=srt)   # the table widget
         view.set_grid_lines(Gtk.TreeViewGridLines.HORIZONTAL)   # thin lines between rows
         for i, title in enumerate(headers):   # one column per header
-            col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=i)   # shows model column i as text
+            renderer = Gtk.CellRendererText()   # draws the text of this column
+            col = Gtk.TreeViewColumn(title, renderer, text=i)   # shows model column i as text
+            if grey_col is not None:   # this table has coloured rows
+                col.add_attribute(renderer, "foreground-rgba", grey_col)   # the text colour comes from this data column; an empty value means the normal colour
             col.set_sort_column_id(sort_ids[i])   # clicking the title sorts by this model column
             col.set_resizable(True)   # the user can drag the column width
             label = Gtk.Label(label=title)   # the visible column title
@@ -174,7 +227,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         row.pack_start(self.url_entry, False, False, 0)   # adds the box to the row
         self.url_status = Gtk.Label(label="", xalign=0)   # status text next to the box
         row.pack_start(self.url_status, True, True, 0)   # takes the free width
-        self.url_store = Gtk.TreeStore(str, str, str, bool, int, str, bool, str, str, str)   # data: first column text, URL, application, flag for a section row, font weight, the name of the Open icon, whether the note can be edited, the note
+        self.url_store = Gtk.TreeStore(str, str, str, bool, int, str, bool, str, str, str, bool, Gdk.RGBA)   # data: first column text, URL, application, flag for a section row, font weight, the name of the Open icon, whether the note can be edited, the note, the edit icon, where, a flag for a row without actions (a registered port that does not listen, or a conflict line), and the text colour of the row
         self.url_filter = self.url_store.filter_new()   # a view that hides rows that do not match the search
         self.url_filter.set_visible_func(self.visible_url)   # the rule for hiding rows
         self.url_view = Gtk.TreeView(model=self.url_filter)   # the tree widget; the arrow of a section sits at the left of its title
@@ -192,11 +245,14 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
                 renderer.connect("edited", self.on_note_edited)   # saves the note when Enter is pressed
                 renderer.connect("editing-canceled", self.on_note_edit_canceled)   # locks the cell again when Esc is pressed or the focus is lost
                 col = Gtk.TreeViewColumn(title, renderer, text=URL_MODEL_COLS[i], weight=4, editable=6)   # shows data column 7; only rows that allow it can be edited
+                col.add_attribute(renderer, "foreground-rgba", 11)   # the text colour comes from data column 11 (empty means the normal colour)
                 self.notes_column = col   # remembered, so a click on a pencil can start editing in this column
                 self.url_view.set_has_tooltip(True)   # lets the tree show tooltips for its cells
                 self.url_view.connect("query-tooltip", self.on_url_tooltip)   # asks for the pencil tooltip when the mouse rests on a cell
             else:   # all other columns show text
-                col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=URL_MODEL_COLS[i], weight=4)   # shows the data column as text, bold for section rows
+                renderer = Gtk.CellRendererText()   # draws the text of this column
+                col = Gtk.TreeViewColumn(title, renderer, text=URL_MODEL_COLS[i], weight=4)   # shows the data column as text, bold for section rows
+                col.add_attribute(renderer, "foreground-rgba", 11)   # the text colour comes from data column 11 (empty means the normal colour)
             col.set_resizable(True)   # the user can drag the column width
             col.set_min_width(URL_WIDTHS[i])   # a sensible starting width
             col.set_expand(i == len(URL_HEADERS) - 1)   # the last column takes the spare width
@@ -250,8 +306,14 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         if row[3]:   # a section row
             if title == URL_HEADERS[0] and row[0].startswith(PORTS_TITLE):   # the title of the program ports section
                 tip = TIP_SECTION   # explains the section
+            elif title == URL_HEADERS[0] and row[0].startswith(RESERVED_TITLE):   # the title of the reserved section
+                tip = TIP_RESERVED   # explains the section
+            elif title == URL_HEADERS[0] and row[0].startswith(CONFLICT_TITLE):   # the title of the conflict section
+                tip = TIP_CONFLICT   # explains the section
             else:   # other section rows have no tooltip
                 return False   # no tooltip
+        elif row[10] and title in (URL_HEADERS[2], URL_HEADERS[5]):   # a reserved row has nothing to open and nothing to edit
+            return False   # no tooltip
         elif title == URL_HEADERS[2]:   # the Open column of an address row
             tip = TIP_PORT if row[5] == self.text_icon else TIP_PAGE   # different words for program ports and web pages
         elif title == URL_HEADERS[5]:   # the Edit column of an address row
@@ -347,6 +409,8 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         row = self.url_filter[self.url_filter.get_iter(path)]   # the data of the clicked row
         if row[3]:   # a section title has nothing to open
             return False   # normal behaviour
+        if row[10]:   # a registered port that does not listen has nothing to open and no note of its own
+            return True   # the click is handled by doing nothing
         if title == URL_HEADERS[5]:   # the pencil was clicked
             GLib.idle_add(self.start_note_edit, path.copy())   # starts editing a moment later, after this click is fully handled
             return True   # the click is handled
@@ -391,7 +455,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         self.url_view.collapse_all()   # closes everything first
         it = self.url_filter.get_iter_first()   # first section
         while it is not None:   # goes through all sections
-            if not self.url_filter[it][0].startswith(PORTS_TITLE):   # every section except the program ports one
+            if not self.url_filter[it][0].startswith((PORTS_TITLE, RESERVED_TITLE)):   # every section except the program ports and the reserved ones
                 self.url_view.expand_row(self.url_filter.get_path(it), False)   # opens it
             it = self.url_filter.iter_next(it)   # next section
 
@@ -401,9 +465,17 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
             uout = subprocess.run([SCRIPT, "--url-rows"], capture_output=True, text=True, timeout=90).stdout   # asks the shell script for the web address rows
         except Exception:   # any failure
             uout = ""   # shows an empty tree
-        GLib.idle_add(self.fill_urls, uout)   # hands the result to the window thread
+        try:   # the register might be slow or missing
+            rout = subprocess.run([SCRIPT, "--register-rows"], capture_output=True, text=True, timeout=20).stdout   # asks the shell script for the registered ports that do not listen
+        except Exception:   # any failure
+            rout = ""   # no reserved rows
+        try:   # the conflict check might be slow or missing
+            cout = subprocess.run([SCRIPT, "--conflicts"], capture_output=True, text=True, timeout=60).stdout   # asks the shell script for the port conflicts (exit code 3 only means that one exists)
+        except Exception:   # any failure
+            cout = ""   # no conflicts shown
+        GLib.idle_add(self.fill_urls, uout, rout, cout)   # hands the results to the window thread
 
-    def fill_urls(self, uout):   # runs in the window thread: fills tab 3
+    def fill_urls(self, uout, rout, cout):   # runs in the window thread: fills tab 3; uout holds the web addresses, rout the registered ports that do not listen, cout the port conflicts
         self.url_store.clear()   # removes the old rows
         self.notes = self.load_notes()   # reads the saved notes again, so that Refresh also shows changes made by hand in the file
         groups = []   # list of [section name, list of (URL, application)] in the order received
@@ -413,18 +485,39 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
                 if not groups or groups[-1][0] != f[0]:   # a new section starts
                     groups.append([f[0], []])   # opens a new group
                 groups[-1][1].append((f[1], f[2], f[3]))   # adds the address to the current group
+        found = parse_conflicts(cout)   # the port conflicts: (port, kind, text)
+        bad_ports = {c[0] for c in found}   # the ports that are in conflict
+        if found:   # a conflict exists: its section comes first and is open
+            parent = self.url_store.append(None, ["%s (%d)" % (CONFLICT_TITLE, len(found)), "", "", True, 700, "", False, "", "", "", False, RED_RGBA])   # section row, bold, red
+            for i, (port, kind, text) in enumerate(found, 1):   # one red row per conflict
+                self.url_store.append(parent, ["C%d" % i, "port %d" % port, text, False, 700, "", False, kind, "", "\u26a0 CONFLICT", True, RED_RGBA])   # no Open icon and no pencil; the words say what is wrong
         n = 0   # running number of the addresses
         for section, items in groups:   # one section row per group
-            parent = self.url_store.append(None, ["%s (%d)" % (section, len(items)), "", "", True, 700, "", False, "", "", ""])   # section row, bold, with its count, nothing to open, nothing to edit
+            parent = self.url_store.append(None, ["%s (%d)" % (section, len(items)), "", "", True, 700, "", False, "", "", "", False, None])   # section row, bold, with its count, nothing to open, nothing to edit, not grey
             for url, app, where in items:   # the addresses of the section
                 n += 1   # counts it
-                self.url_store.append(parent, [str(n), url, app, False, 400, (self.text_icon if section.startswith(PORTS_TITLE) else self.open_icon), False, self.notes.get(self.note_key(app, url), ""), self.edit_icon, where])   # address row below its section, with the Open icon and its saved note
+                hit = where != "Kubernetes" and url_port(url) in bad_ports   # a host address on a port that is in conflict (cluster-internal addresses use other ports)
+                self.url_store.append(parent, [str(n), url, app, False, 700 if hit else 400, (self.text_icon if section.startswith(PORTS_TITLE) else self.open_icon), False, self.notes.get(self.note_key(app, url), ""), self.edit_icon, where, False, RED_RGBA if hit else None])   # address row below its section, with the Open icon and its saved note
+        reserved = []   # the registered ports that do not listen: port, owner, bind, where, status, reason
+        notice = ""   # a notice from the register, for example skipped lines
+        for line in rout.splitlines():   # one line per registered port that does not listen
+            f = line.split("\t")   # splits into cells
+            if f[0] == "NOTE" and len(f) >= 2:   # a notice
+                notice = " " + f[1] + "."   # remembered for the status line
+            elif len(f) == 6 and f[0].isdigit():   # a complete line
+                reserved.append(f)   # remembers it
+        if reserved:   # something is registered but nothing listens on it
+            parent = self.url_store.append(None, ["%s (%d)" % (RESERVED_TITLE, len(reserved)), "", "", True, 700, "", False, "", "", "", False, None])   # section row, bold, with its count
+            for i, f in enumerate(reserved, 1):   # one grey row per registered port
+                kind = "Reserved" if f[4] == "reserved" else "Registered, not running"   # words for the two statuses
+                self.url_store.append(parent, ["R%d" % i, "port %s, not listening" % f[0], f[1], False, 400, "", False, ("%s - %s" % (kind, f[5])) if f[5] else kind, "", RESERVED_WHERE.get(f[3], f[3]), True, RED_RGBA if int(f[0]) in bad_ports else GREY_RGBA])   # no Open icon and no pencil; the Notes column shows the status and the reason; grey, or red when the port is in conflict
+        tail = (" %d port conflict%s at the top (red)." % (len(found), "" if len(found) == 1 else "s") if found else "") + (" %d reserved (grey) at the end." % len(reserved) if reserved else "") + notice   # extra words for the status line
         self.url_filter.refilter()   # applies the current search to the new rows
         self.on_url_search(self.url_entry)   # opens the sections the right way for the current search
         if n:   # something was found
-            self.url_status.set_text("%d addresses in %d sections. Web pages come first; program ports (not web pages) are closed at the end." % (n, len(groups)))   # summary
+            self.url_status.set_text("%d addresses in %d sections. Web pages come first; program ports (not web pages) are closed at the end.%s" % (n, len(groups), tail))   # summary
         else:   # nothing was found
-            self.url_status.set_text("No web addresses found.")   # tells the user
+            self.url_status.set_text("No web addresses found." + tail)   # tells the user
         return False   # run this idle function only once
 
     def on_insert(self, entry, text, length, position):   # called before text is inserted into the search box
@@ -448,12 +541,63 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
             return True   # visible
         return any(p.split("/")[0].startswith(text) for p in model[it][3].split(",") if p)   # a service matches when one of its ports starts with the digits
 
-    def update_title(self):   # shows how many rows are listed in each tab
+    def update_title(self):   # shows how many rows are listed in each tab, and how many port conflicts exist
         if self.entry.get_text() == "":   # no search active
-            self.set_title("Ports in use (%d listening, %d inside Kubernetes)" % (self.total, self.total_k8s))   # plain counts
+            title = "Ports in use (%d listening%s, %d inside Kubernetes)" % (self.total, (", %d reserved" % self.total_reserved) if self.total_reserved else "", self.total_k8s)   # plain counts; grey rows are counted apart
         else:   # search active
             shown_k = sum(1 for r in self.kfilter if not r[6])   # matching service rows (the notice row is not counted)
-            self.set_title("Ports in use (%d of %d, %d of %d inside Kubernetes)" % (len(self.filter), self.total, shown_k, self.total_k8s))   # shown out of total
+            title = "Ports in use (%d of %d, %d of %d inside Kubernetes)" % (sum(1 for r in self.filter if not r[5]), self.total, shown_k, self.total_k8s)   # shown out of total
+        if self.conflicts:   # at least one port conflict
+            title += " - %d PORT CONFLICT%s" % (len(self.conflicts), "" if len(self.conflicts) == 1 else "S")   # the title warns too
+        self.set_title(title)   # shows the title
+
+    def apply_conflicts(self, found):   # runs in the window thread: shows or hides the red bar, and opens the dialog when the conflicts are new
+        self.conflicts = found   # remembers them; the title uses them
+        if found:   # at least one conflict
+            text = "\u26a0 PORT CONFLICT   " + "   |   ".join("port %d: %s" % (p, t) for p, k, t in found[:BAR_MAX])   # the first conflicts in plain words
+            if len(found) > BAR_MAX:   # more than fit
+                text += "   |   and %d more (see the Web addresses tab)" % (len(found) - BAR_MAX)   # says so
+            self.bar_label.set_text(text)   # puts the words into the bar
+            self.bar.show()   # shows the bar
+        else:   # no conflict
+            self.bar.hide()   # hides the bar
+        key = frozenset(found)   # the set of conflicts, to see whether it changed
+        if found and key != self.shown_key:   # a conflict that the user has not been warned about yet
+            self.show_conflict_dialog(found)   # warns with a dialog
+        self.shown_key = key   # remembers what was shown; an empty set after a clean check means that a returning conflict warns again
+        self.update_title()   # the title carries the count
+
+    def show_conflict_dialog(self, found):   # opens a warning dialog that lists the conflicts; it does not block the window
+        if self.conflict_dialog is not None:   # an older dialog is still open
+            self.conflict_dialog.destroy()   # replaces it
+        dlg = Gtk.MessageDialog(transient_for=self, modal=False, message_type=Gtk.MessageType.WARNING, buttons=Gtk.ButtonsType.OK, text="Port conflict found")   # a warning with one OK button
+        lines = ["Port %d: %s" % (p, t) for p, k, t in found[:8]]   # up to eight conflicts in plain words
+        if len(found) > 8:   # more than fit
+            lines.append("... and %d more" % (len(found) - 8))   # says so
+        dlg.format_secondary_text("\n".join(lines) + "\n\nPress Refresh to see the rows in red. Fix the clash before you start the app that fails.")   # the explanation under the headline
+        dlg.connect("response", lambda d, r: d.destroy())   # OK closes the dialog
+        dlg.connect("destroy", lambda d: setattr(self, "conflict_dialog", None) if self.conflict_dialog is d else None)   # forgets it when it is gone
+        self.conflict_dialog = dlg   # remembers it
+        dlg.show()   # shows it
+
+    def on_timer(self):   # called by the timer: starts a quiet conflict check unless something else is running
+        if not self.checking and self.refresh_button.get_sensitive():   # no check and no full refresh is running
+            self.checking = True   # blocks a second check
+            threading.Thread(target=self.check_conflicts, daemon=True).start()   # runs it in the background
+        return True   # keeps the timer running
+
+    def check_conflicts(self):   # runs in a background thread: asks the shell script for the port conflicts only
+        try:   # the script might fail or be slow
+            cout = subprocess.run([SCRIPT, "--conflicts"], capture_output=True, text=True, timeout=60).stdout   # the conflict lines (exit code 3 only means that one exists)
+        except Exception:   # any failure
+            cout = None   # unknown: the bar stays as it is
+        GLib.idle_add(self.finish_check, cout)   # hands the result to the window thread
+
+    def finish_check(self, cout):   # runs in the window thread after a quiet check
+        self.checking = False   # allows the next check
+        if cout is not None and self.refresh_button.get_sensitive():   # a result, and no full refresh has started meanwhile (its result is newer)
+            self.apply_conflicts(parse_conflicts(cout))   # shows the bar, the title and, when new, the dialog; the rows change at the next Refresh
+        return False   # run only once
 
     def load(self):   # reads the data in the background
         self.refresh_button.set_sensitive(False)   # prevents a second reading at the same time
@@ -470,17 +614,37 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
             kout = subprocess.run([SCRIPT, "--k8s-rows"], capture_output=True, text=True, timeout=40).stdout   # asks the shell script for the Kubernetes rows
         except Exception:   # any failure
             kout = ""   # shows an empty table
-        GLib.idle_add(self.fill, out, kout)   # hands the results to the window thread
+        try:   # the register might be slow or missing
+            rout = subprocess.run([SCRIPT, "--register-rows"], capture_output=True, text=True, timeout=20).stdout   # asks the shell script for the registered ports that do not listen
+        except Exception:   # any failure
+            rout = ""   # no reserved rows
+        try:   # the conflict check might be slow or missing
+            cout = subprocess.run([SCRIPT, "--conflicts"], capture_output=True, text=True, timeout=60).stdout   # asks the shell script for the port conflicts (exit code 3 only means that one exists)
+        except Exception:   # any failure
+            cout = ""   # no conflicts shown
+        GLib.idle_add(self.fill, out, kout, rout, cout)   # hands the results to the window thread
 
-    def fill(self, out, kout):   # runs in the window thread
+    def fill(self, out, kout, rout, cout):   # runs in the window thread; out holds the port rows, kout the Kubernetes rows, rout the registered ports that do not listen, cout the port conflicts
+        found = parse_conflicts(cout)   # the port conflicts: (port, kind, text)
+        bad_ports = {c[0] for c in found}   # the ports that are in conflict
         self.store.clear()   # removes the old port rows
         n = 0   # port row counter
         for line in out.splitlines():   # one line per port
             f = line.split("\t")   # splits into cells
             if len(f) == 5 and f[0].isdigit():   # only complete lines with a numeric port
-                self.store.append([int(f[0]), f[1], f[2], f[3], f[4]])   # adds the row
+                hit = int(f[0]) in bad_ports   # True when this port is in conflict
+                self.store.append([int(f[0]), f[1], f[2], f[3], (CONFLICT_WORD + f[4]) if hit else f[4], False, RED_RGBA if hit else None])   # adds the row; red with a warning word when the port is in conflict
                 n += 1   # counts it
         self.total = n   # remembers the total
+        r = 0   # counter of grey rows
+        for line in rout.splitlines():   # one line per registered port that does not listen
+            f = line.split("\t")   # splits into cells
+            if len(f) == 6 and f[0].isdigit():   # a complete line: port, owner, bind, where, status, reason (notice lines start with NOTE and are shown in tab 3)
+                kind = "Reserved for" if f[4] == "reserved" else "Registered, not running:"   # words for the two statuses
+                hit = int(f[0]) in bad_ports   # True when this registered port is in conflict (for example two owners in the register)
+                self.store.append([int(f[0]), "-", "not listening", "-", (CONFLICT_WORD if hit else "") + "%s %s (%s)%s" % (kind, f[1], RESERVED_WHERE.get(f[3], f[3]), (" - " + f[5]) if f[5] else ""), True, RED_RGBA if hit else GREY_RGBA])   # a grey row; red with a warning word when the port is in conflict
+                r += 1   # counts it
+        self.total_reserved = r   # remembers how many grey rows there are
         self.kstore.clear()   # removes the old Kubernetes rows
         k = 0   # service row counter
         for line in kout.splitlines():   # one line per service
@@ -491,7 +655,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
                 self.kstore.append([f[0], f[1], f[2], f[3], f[4], int(f[4]) if f[4].isdigit() else -1, False])   # adds the row; the count is also kept as a number for sorting
                 k += 1   # counts it
         self.total_k8s = k   # remembers the total
-        self.update_title()   # updates the title
+        self.apply_conflicts(found)   # shows or hides the red bar, and warns with a dialog when the conflicts are new (this also updates the title)
         self.refresh_button.set_sensitive(True)   # allows the next refresh
         return False   # run this idle function only once
 
