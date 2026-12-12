@@ -1,0 +1,19 @@
+Package: showportswidget
+Version: 0.1.0
+Section: utils
+Priority: optional
+Architecture: all
+Maintainer: kodati3shrini3 on GitHub
+Installed-Size: @SIZE@
+Depends: python3, python3-gi, gir1.2-gtk-3.0, iproute2, gawk | mawk, coreutils, util-linux, procps
+Recommends: libnotify-bin
+Suggests: docker.io, zenity
+Homepage: https://github.com/kodati3shrini3/showPortsWidget
+Description: List the ports in use, who can reach them and what they are for
+ A small desktop window that lists every network port this Linux machine
+ listens on, who can reach it, which program owns it and what it is for.
+ Further tabs show services that exist only inside Kubernetes and the
+ web addresses that answer on this machine. It warns about port conflicts.
+ .
+ An optional quiet background check shows a popup for a new conflict.
+ Switch it on with: showportswidget-watch on

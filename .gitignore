@@ -19,3 +19,5 @@ myData/
 portsRegister.conf
 # The remembered open sections stay on this machine and never go to the public repo
 sectionsOpen.conf
+# The built installation packages stay out of the repository; they are published as releases
+dist/
