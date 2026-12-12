@@ -219,14 +219,21 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         return (va > vb) - (va < vb)   # -1, 0 or 1
 
     def first_cell(self, column, cell, model, it, data):   # draws the first column: the bold title for a section row, the normal value for any other row
-        sec_col, title_col, value_col = data   # the section marker column, the title column and the value column of this table
+        sec_col, title_col, value_col, tab_key = data   # the section marker column, the title column, the value column and the tab of this table
         row = model[it]   # the row to draw
         if row[sec_col]:   # a section row
-            cell.set_property("text", row[title_col])   # its title with the count
+            cell.set_property("text", grp.search_title(row[title_col], model.iter_n_children(it)) if self.searching(tab_key) else row[title_col])   # its title; while a search is active it says how many rows match out of all
             cell.set_property("weight", 700)   # bold, like the sections of tab 3
         else:   # an ordinary row
             cell.set_property("text", str(row[value_col]))   # the normal value
             cell.set_property("weight", 400)   # normal weight
+
+    def url_title_cell(self, column, cell, model, it, data=None):   # draws the first column of tab 3: the text of the row, and for a section the search title while a search is active
+        row = model[it]   # the row to draw
+        if row[3] and self.searching(grp.TAB_URLS):   # a section row while a search is active
+            cell.set_property("text", grp.search_title(row[0], model.iter_n_children(it)))   # how many addresses match out of all
+        else:   # any other row, or no search
+            cell.set_property("text", row[0])   # the normal text
 
     def on_section_toggled(self, view, it, path, tab_key, opened):   # called when a section opens or closes; remembers the choice of the user
         if self.restoring:   # the program did this itself, it is not a choice
@@ -304,7 +311,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
             if grey_col is not None:   # this table has coloured rows
                 col.add_attribute(renderer, "foreground-rgba", grey_col)   # the text colour comes from this data column; an empty value means the normal colour
             if i == 0:   # the first column carries the arrow of the sections, so it also shows the section titles
-                col.set_cell_data_func(renderer, self.first_cell, (self.sec_cols[tab_key], self.title_cols[tab_key], cols[0] if cols else 0))   # a section row shows its bold title, any other row its normal value
+                col.set_cell_data_func(renderer, self.first_cell, (self.sec_cols[tab_key], self.title_cols[tab_key], cols[0] if cols else 0, tab_key))   # a section row shows its bold title, any other row its normal value
                 col.set_min_width(230)   # wide enough for a section title with its count
             col.set_sort_column_id(sort_ids[i])   # clicking the title sorts by this model column
             col.set_resizable(True)   # the user can drag the column width
@@ -386,6 +393,8 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
                 renderer = Gtk.CellRendererText()   # draws the text of this column
                 col = Gtk.TreeViewColumn(title, renderer, text=URL_MODEL_COLS[i], weight=4)   # shows the data column as text, bold for section rows
                 col.add_attribute(renderer, "foreground-rgba", 11)   # the text colour comes from data column 11 (empty means the normal colour)
+                if i == 0:   # the first column carries the section titles
+                    col.set_cell_data_func(renderer, self.url_title_cell)   # a section title says how many addresses match while a search is active
             col.set_resizable(True)   # the user can drag the column width
             col.set_min_width(URL_WIDTHS[i])   # a sensible starting width
             col.set_expand(i == len(URL_HEADERS) - 1)   # the last column takes the spare width
@@ -587,6 +596,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
     def on_url_search(self, entry):   # called after the search box of tab 3 changed
         self.url_filter.refilter()   # applies the search
         self.apply_sections(grp.TAB_URLS)   # while searching all sections with a match are open; otherwise only the remembered ones
+        self.url_view.queue_draw()   # redraws the section titles, so they show the new counts
 
     def read_urls(self):   # runs in a background thread: asks the shell script for the web addresses (takes a few seconds)
         GLib.idle_add(self.url_status.set_text, "Looking for web pages ... (a few seconds)")   # tells the user to wait; window changes must happen in the window thread
@@ -666,6 +676,8 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         self.kfilter.refilter()   # applies the filter to tab 2
         self.apply_sections(grp.TAB_PORTS)   # while searching all sections with a match are open; otherwise the remembered ones
         self.apply_sections(grp.TAB_K8S)   # the same for tab 2
+        self.views[grp.TAB_PORTS].queue_draw()   # redraws the section titles, so they show the new counts
+        self.views[grp.TAB_K8S].queue_draw()   # the same for tab 2
         self.update_title()   # updates the counters in the title
 
     def visible(self, model, it, data):   # tab 1: decides whether a row is shown
