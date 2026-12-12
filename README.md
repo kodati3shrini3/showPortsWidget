@@ -50,6 +50,7 @@ Create `~/.config/showPortsWidget/portsRegister.conf` with one line per port: `p
 | status | `active` (in use), `reserved` (kept free for a planned use) or `retired` (free again) |
 | reason | A short text |
 | target | Optional seventh field, only for `k3s-forward` lines: `namespace/service:port` that the forward points to. `--register-lint` checks its form. |
+| probePath, expectedWord | Optional eighth and ninth fields for the identity probe (see below); both are needed together. |
 
 Registered ports that nothing listens on appear as grey rows in the first and the third tab, so a stopped app's port is not mistaken for a free one. `./showPortsWidget.sh --register-lint` checks the file and reports skipped lines and ports that have two owners.
 
@@ -91,6 +92,18 @@ Each listening socket has its own row, so the IPv4 and the IPv6 door of one port
 | Check | `two owners`: two different known programs use the same port (shown red, with the bar and the dialog). `not in register`: a register exists, but it does not know this port (a hint only). |
 
 A forward started with `portForwardClaim.sh` shows its target in the Purpose column. The target is read from the claim file only while the process number in the file is the process that really listens; an old claim file is ignored. For other forwards only the name of the starting program is shown, never its arguments.
+
+## Identity probe (optional)
+
+For a port with a probe path and an expected word in the register, the window asks the app on that port one question and checks that the reply holds the word. Example line: `59902|exampleApi|loopback|host|active|reason||/health|exampleApi` (the empty seventh field means no target).
+
+| Result in the Check column | Meaning |
+|---|---|
+| `identity ok` | The reply contains the expected word. |
+| `wrong app` | Something answered, but without the word. Shown as a red conflict, with the bar and the dialog. |
+| `no answer` | Nobody answered within 2 seconds. A hint only. |
+
+The probe is opt-in per port and never contacts anything else. It sends one plain GET request to this machine only (`127.0.0.1` or `[::1]`), without login, cookies, proxy or redirects, and reads at most 64 KB. It runs only when the window opens or Refresh is pressed; the quiet 60-second check reuses the last result, and the terminal modes never probe. Choose a path that answers without a login, because a login page that lacks the word counts as `wrong app`. A port that listens only on a Tailscale or network address is not probed.
 
 ## Your own notes (optional)
 
