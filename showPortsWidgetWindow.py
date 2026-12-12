@@ -22,7 +22,7 @@ TIPS = [   # plain-language explanation of each column of tab 1
     "Who can knock on this door: this machine only, the Tailscale network only, or all networks (anyone who can reach this computer).",   # Reachable from
     "The exact address the door is on. 127.0.0.1 is the IPv4 loopback and [::1] the IPv6 loopback (both this machine only); 0.0.0.0 and [::] mean every address. One port can have separate IPv4 and IPv6 doors, and they may belong to different programs.",   # Address
     "The program that has opened this door. hidden (needs admin) means Linux shows the name only to an administrator. A kubectl forward shows its process number.",   # Program
-    "A warning for this door. two owners: two different known programs use this port. not in register: your port register does not know this port yet.",   # Check
+    "A note for this door. two owners: two different known programs use this port. wrong app: the app on this port did not give the expected answer. no answer: the identity probe got no reply. identity ok: the expected answer came. not in register: your port register does not know this port yet.",   # Check
     "What the door is used for: a Docker container, a Kubernetes service, a well-known service or your own note.",   # Purpose
 ]   # end of the tab 1 explanations
 K8S_TIPS = [   # plain-language explanation of each column of tab 2
@@ -472,7 +472,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         except Exception:   # any failure
             rout = ""   # no reserved rows
         try:   # the conflict check might be slow or missing
-            cout = subprocess.run([SCRIPT, "--conflicts"], capture_output=True, text=True, timeout=60).stdout   # asks the shell script for the port conflicts (exit code 3 only means that one exists)
+            cout = subprocess.run([SCRIPT, "--conflicts"], capture_output=True, text=True, timeout=60, env=dict(os.environ, SPW_PROBE="1")).stdout   # asks the shell script for the port conflicts; the probe result of this refresh is shared (exit code 3 only means that one exists)
         except Exception:   # any failure
             cout = ""   # no conflicts shown
         GLib.idle_add(self.fill_urls, uout, rout, cout)   # hands the results to the window thread
@@ -590,7 +590,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
 
     def check_conflicts(self):   # runs in a background thread: asks the shell script for the port conflicts only
         try:   # the script might fail or be slow
-            cout = subprocess.run([SCRIPT, "--conflicts"], capture_output=True, text=True, timeout=60).stdout   # the conflict lines (exit code 3 only means that one exists)
+            cout = subprocess.run([SCRIPT, "--conflicts"], capture_output=True, text=True, timeout=60, env=dict(os.environ, SPW_PROBE="reuse")).stdout   # the conflict lines; the identity probe is not repeated, only its last result is used (exit code 3 only means that one exists)
         except Exception:   # any failure
             cout = None   # unknown: the bar stays as it is
         GLib.idle_add(self.finish_check, cout)   # hands the result to the window thread
@@ -609,7 +609,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
 
     def read(self):   # runs in the background thread
         try:   # the script might fail
-            out = subprocess.run([SCRIPT, "--rows"], capture_output=True, text=True, timeout=60).stdout   # asks the shell script for the port rows
+            out = subprocess.run([SCRIPT, "--rows"], capture_output=True, text=True, timeout=60, env=dict(os.environ, SPW_PROBE="1")).stdout   # asks the shell script for the port rows; SPW_PROBE=1 allows the identity probe on a refresh
         except Exception:   # any failure
             out = ""   # shows an empty table
         try:   # kubectl might be slow or missing
@@ -621,7 +621,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         except Exception:   # any failure
             rout = ""   # no reserved rows
         try:   # the conflict check might be slow or missing
-            cout = subprocess.run([SCRIPT, "--conflicts"], capture_output=True, text=True, timeout=60).stdout   # asks the shell script for the port conflicts (exit code 3 only means that one exists)
+            cout = subprocess.run([SCRIPT, "--conflicts"], capture_output=True, text=True, timeout=60, env=dict(os.environ, SPW_PROBE="1")).stdout   # asks the shell script for the port conflicts; the probe result of this refresh is shared (exit code 3 only means that one exists)
         except Exception:   # any failure
             cout = ""   # no conflicts shown
         GLib.idle_add(self.fill, out, kout, rout, cout)   # hands the results to the window thread

@@ -3,11 +3,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # showPortsWidgetRegister.py: reads your local port register and prints the registered ports that are not listening right now (read-only, standard library only)
 # usage: showPortsWidgetRegister.py [--rows | --lint | --conflicts | --annotate | --claim PORT NAMESPACE SERVICE REMOTE_PORT]   (--rows prints one tab-separated line per reserved port; --lint checks the register file and prints problems; --conflicts reads the live port rows from the standard input and prints one line per port conflict; --annotate reads the live port rows from the standard input and adds the Check text as a last field; --claim checks whether a kubectl port-forward may use a host port)
-# file:  ~/.config/showPortsWidget/portsRegister.conf, one line per port: port|owner|bind|where|status|reason|target   (target is optional: namespace/service:port of a port-forward; blank lines and lines starting with # are ignored)
+# file:  ~/.config/showPortsWidget/portsRegister.conf, one line per port: port|owner|bind|where|status|reason|target|probePath|expectedWord   (the last three are optional; target is optional: namespace/service:port of a port-forward; blank lines and lines starting with # are ignored)
 import os   # builds the file path and reads environment settings
 import re   # removes control characters from the text of the register
 import subprocess   # runs ss to learn which ports listen right now
 import sys   # reads the command line and sets the exit code
+import time   # the age of the saved probe result
+import fcntl   # a lock, so that two readers of the same window do not probe twice
+import urllib.request   # the identity probe: one plain GET request to this machine
+import urllib.error   # the errors of that request
 
 WHERES = ("host", "docker", "k3s-forward", "clusterip")   # allowed address spaces: host = a program or service on this machine, docker = a port published by Docker, k3s-forward = a kubectl port-forward on this machine, clusterip = a port that exists only inside Kubernetes
 STATUSES = ("active", "reserved", "retired")   # allowed intents: active = in use or meant to run, reserved = kept free for a planned use, retired = free again
@@ -21,6 +25,12 @@ CLAIM_BUSY = 12   # exit code of --claim: something listens on the port right no
 CLAIM_UNKNOWN = 13   # exit code of --claim: the listening ports cannot be checked
 NAME = r"[a-z0-9]([-a-z0-9.]*[a-z0-9])?"   # a Kubernetes name: lower-case letters, digits, dashes and dots
 TARGET = re.compile(r"^" + NAME + "/" + NAME + r":[0-9]{1,5}$")   # the target of a port-forward: namespace/service:port
+PROBE_PATH = re.compile(r"^/[A-Za-z0-9._~/-]{0,100}$")   # the probe path: starts with a slash, only simple URL characters, no query and no spaces
+PROBE_WORD = re.compile(r"^[A-Za-z0-9 ._-]{1,40}$")   # the expected word: letters, digits, space, dot, underscore, dash
+PROBE_SECONDS = 2   # one probe waits at most 2 seconds
+PROBE_BYTES = 65536   # one probe reads at most 64 KB of the reply
+PROBE_REUSE = 15   # a probe result younger than 15 seconds is reused (rows and conflicts of one refresh share it)
+PROBE_MAX = 20   # at most 20 probes per refresh
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")   # control characters (tab, line break and so on), removed so that a line cannot break the table format
 
 def register_path():   # where the register lives: next to knownPorts.conf, outside the repository
@@ -58,7 +68,9 @@ def load(path):   # reads the register; returns (entries, problems, found)
         if f[4].lower() not in STATUSES:   # status must be one of the known intents
             problems.append((number, "status must be one of: " + ", ".join(STATUSES)))   # remembers the problem
             continue   # skips the line
-        entries.append({"port": int(f[0]), "owner": f[1], "bind": f[2], "where": f[3].lower(), "status": f[4].lower(), "reason": f[5], "extra": f[6:], "line": number})   # a valid entry; later columns are kept for later steps
+        extra = f[6:]   # the optional later columns: target, probe path, expected word
+        probe = (extra[1], extra[2]) if len(extra) >= 3 and PROBE_PATH.match(extra[1]) and PROBE_WORD.match(extra[2]) else None   # the identity probe, only when both parts are valid
+        entries.append({"port": int(f[0]), "owner": f[1], "bind": f[2], "where": f[3].lower(), "status": f[4].lower(), "reason": f[5], "extra": extra, "probe": probe, "line": number})   # a valid entry
     return entries, problems, True   # the result
 
 def listening_ports(flags="-lntu"):   # the set of port numbers that listen right now (flags choose tcp and udp, or tcp only); None when ss is not available
@@ -109,7 +121,113 @@ def two_owner_ports(rows):   # ports where two or more different, known owners l
             result.setdefault(port, set()).update(who)   # a conflict
     return {p: sorted(w) for p, w in result.items()}   # sorted lists for stable output
 
-def find_conflicts(rows, entries):   # compares the live rows with the register; returns a sorted list of (port, kind, text); kinds: register, owner, programs
+class NoRedirect(urllib.request.HTTPRedirectHandler):   # a probe never follows a redirect, so it can not be sent to another host
+    def redirect_request(self, *args, **kwargs):   # called for every redirect
+        return None   # none is followed; the redirect reply itself is judged
+
+def probe_one(host, port, path):   # asks one app one question; returns the reply (headers and the start of the page) as text, or None when nobody answers
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())   # no proxy and no redirects
+    request = urllib.request.Request("http://%s:%d%s" % (host, port, path), method="GET", headers={"User-Agent": "showPortsWidget-probe"})   # a plain GET, no login, no cookies
+    try:   # the app may not answer
+        with opener.open(request, timeout=PROBE_SECONDS) as reply:   # sends the request
+            return str(reply.headers) + reply.read(PROBE_BYTES).decode("utf-8", "replace")   # the headers and the first 64 KB
+    except urllib.error.HTTPError as err:   # an error page (401, 404, a redirect) is still an answer from some app
+        try:   # reading the page can fail too
+            return str(err.headers) + err.read(PROBE_BYTES).decode("utf-8", "replace")   # the headers and the first 64 KB
+        except Exception:   # reading failed
+            return str(err.headers)   # at least the headers
+    except Exception:   # refused, timed out, reset, invalid reply
+        return None   # nobody answered
+
+def probe_host(addresses):   # which loopback address can reach a port; None when it listens only on other addresses (then nothing is contacted)
+    if addresses & {"127.0.0.1", "0.0.0.0", "*"}:   # reachable over IPv4 loopback
+        return "127.0.0.1"   # the IPv4 loopback
+    if addresses & {"[::1]", "[::]"}:   # reachable over IPv6 loopback
+        return "[::1]"   # the IPv6 loopback
+    return None   # only a Tailscale or network address: not contacted
+
+def cache_file():   # where the last probe result is kept (private folder of this user)
+    base = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"   # the runtime folder, like the claim files
+    folder = os.path.join(base, "showPortsWidget")   # the widget's folder
+    try:   # the folder may not be usable
+        os.makedirs(folder, mode=0o700, exist_ok=True)   # creates it private
+        if os.stat(folder).st_uid != os.getuid():   # it belongs to somebody else
+            return None   # not used
+    except OSError:   # no access
+        return None   # not used
+    return os.path.join(folder, "probe.cache")   # the cache file
+
+def read_cache(path):   # reads the saved results: {port: (result, time)}
+    saved = {}   # the result
+    try:   # the file may not exist
+        if os.stat(path).st_uid != os.getuid():   # somebody else's file is ignored
+            return saved   # empty
+        with open(path, encoding="utf-8") as fh:   # opens it
+            for line in fh.read(100000).splitlines():   # one line per port: port|result|seconds
+                f = line.split("|")   # the fields
+                if len(f) == 3 and f[0].isdigit() and f[1] in ("ok", "wrong app", "no answer") and f[2].isdigit():   # only well-formed lines
+                    saved[int(f[0])] = (f[1], int(f[2]))   # remembers it
+    except OSError:   # no file
+        pass   # empty
+    return saved   # the saved results
+
+def write_cache(path, results, now):   # saves the results (private file, replaced in one step)
+    try:   # writing may fail
+        tmp = path + ".%d" % os.getpid()   # a temporary name
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # a private file
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:   # opens it for writing
+            for port, result in sorted(results.items()):   # one line per port
+                fh.write("%d|%s|%d\n" % (port, result, now))   # port, result, time
+        os.replace(tmp, path)   # replaces the old file at once
+    except OSError:   # no access
+        pass   # the result is still used, only not saved
+
+def run_probes(text, entries):   # probes the opted-in ports; the mode comes from SPW_PROBE: 1 = probe now (or reuse a fresh result), reuse = only the last saved result, anything else = nothing
+    mode = os.environ.get("SPW_PROBE", "")   # set by the window only
+    if mode not in ("1", "reuse"):   # a terminal run never probes
+        return {}   # nothing
+    wanted = {e["port"]: e for e in entries if e["probe"] and e["status"] == "active" and e["where"] != "clusterip"}   # opted-in, active, host ports only
+    addresses = {}   # port -> addresses on which it listens over tcp
+    for line in text.splitlines():   # the live rows
+        f = line.split("\t")   # the cells
+        if len(f) >= 6 and f[0].isascii() and f[0].isdigit() and f[1] == "tcp":   # a tcp row with an address
+            addresses.setdefault(int(f[0]), set()).add(f[5])   # remembers the address
+    wanted = {p: e for p, e in wanted.items() if p in addresses}   # a port that does not listen is not probed (it is a grey row)
+    if not wanted:   # nothing to do
+        return {}   # nothing
+    path = cache_file()   # the cache file, or None
+    now = int(time.time())   # the time now
+    if mode == "reuse":   # the quiet check: only what the last refresh found
+        saved = read_cache(path) if path else {}   # saved results
+        return {p: saved[p][0] for p in wanted if p in saved}   # only for ports that are still opted in and listening
+    lock = None   # the lock handle
+    try:   # the lock makes the second reader wait for the first
+        if path:   # a cache folder exists
+            lock = open(path + ".lock", "a")   # the lock file
+            fcntl.flock(lock, fcntl.LOCK_EX)   # waits until nobody else is probing
+        saved = read_cache(path) if path else {}   # saved results
+        if all(p in saved and now - saved[p][1] <= PROBE_REUSE for p in wanted):   # all fresh
+            return {p: saved[p][0] for p in wanted}   # reused
+        results = {}   # new results
+        for port, e in sorted(wanted.items())[:PROBE_MAX]:   # at most 20 ports
+            host = probe_host(addresses[port])   # which address to ask
+            if host is None:   # not reachable on loopback: nothing is contacted
+                continue   # skipped
+            reply = probe_one(host, port, e["probe"][0])   # asks the app
+            if reply is None:   # nobody answered
+                results[port] = "no answer"   # a hint
+            elif e["probe"][1].lower() in reply.lower():   # the reply holds the expected word
+                results[port] = "ok"   # the app is the expected one
+            else:   # an answer without the word
+                results[port] = "wrong app"   # another app listens here
+        if path:   # saves for the other readers
+            write_cache(path, results, now)   # private file
+        return results   # the result
+    finally:   # always
+        if lock:   # a lock was opened
+            lock.close()   # releases it
+
+def find_conflicts(rows, entries, probes=None):   # compares the live rows with the register; returns a sorted list of (port, kind, text); kinds: register, owner, programs
     found = set()   # a set, so the same finding is never listed twice (for example tcp and udp rows)
     for port, owners in conflicts(entries):   # the register gives one port to two owners
         found.add((port, "register", "registered to %s" % " and ".join(owners)))   # a conflict inside the register itself
@@ -129,6 +247,10 @@ def find_conflicts(rows, entries):   # compares the live rows with the register;
     twos = two_owner_ports(rows)   # ports with two known owners
     for port, who in twos.items():   # each of them
         found.add((port, "owners", "used by %s" % " and by ".join(who)))   # a live conflict
+    for port, result in (probes or {}).items():   # the identity probe results
+        if result == "wrong app":   # the reply did not hold the expected word
+            who = " or ".join(sorted(names.get(port, {"?"})))   # the registered owner
+            found.add((port, "probe", "wrong app on this port: the reply does not match what is registered for %s" % who))   # a live conflict
     for (port, proto), progs in programs.items():   # ports with several visible programs
         if len(progs) > 1 and port not in twos:   # two or more different programs on the same port and protocol (a port that is already reported as two owners is not reported twice)
             found.add((port, "programs", "two programs on %s port %d: %s" % (proto, port, ", ".join(sorted(progs)))))   # a live conflict
@@ -138,6 +260,7 @@ def annotate():   # reads six-field rows (port, protocol, reachable from, progra
     entries, problems, have = load(register_path())   # the register (it may be missing)
     lines = sys.stdin.read(MAX_BYTES).splitlines()   # the live rows
     twos = two_owner_ports(parse_rows("\n".join(lines)))   # ports with two known owners
+    probes = run_probes("\n".join(lines), entries)   # identity probe results (empty unless the window asked for them)
     registered = {e["port"] for e in entries if e["status"] != "retired" and e["where"] != "clusterip"}   # host ports the register knows
     for line in lines:   # one line per socket
         f = line.split("\t")   # splits into cells
@@ -149,11 +272,14 @@ def annotate():   # reads six-field rows (port, protocol, reachable from, progra
             notes.append("two owners")   # the warning
         if have and port not in registered:   # a register exists, but it does not know this port
             notes.append("not in register")   # a hint, not an alarm
+        if f[1] == "tcp" and port in probes:   # the identity probe ran for this port
+            notes.append({"ok": "identity ok", "wrong app": "wrong app", "no answer": "no answer"}[probes[port]])   # its result as text
         print("\t".join((f + [""] * 6)[:6] + ["; ".join(notes)]))   # six fields (padded if needed) plus the Check text
 
 def print_conflicts():   # reads the live rows from the standard input, prints one tab-separated line per conflict and returns the exit code
     entries, problems, found = load(register_path())   # the register (it may be missing; then only live findings are possible)
-    result = find_conflicts(parse_rows(sys.stdin.read(MAX_BYTES)), entries)   # compares live rows and register
+    text = sys.stdin.read(MAX_BYTES)   # the live rows
+    result = find_conflicts(parse_rows(text), entries, run_probes(text, entries))   # compares live rows and register, with the identity probe results
     for port, kind, text in result:   # one line per conflict
         print("%d\t%s\t%s" % (port, kind, clean(text)))   # port, kind, readable text
     return CONFLICT_EXIT if result else 0   # 3 when there is a conflict, otherwise 0
@@ -210,6 +336,15 @@ def lint():   # checks the register file and prints a report; returns the exit c
         if target and not (TARGET.match(target) and int(target.rsplit(":", 1)[1]) <= 65535):   # wrong format or a port above 65535
             print("line %d: target must look like namespace/service:port" % e["line"])   # says which line and what is expected
             bad += 1   # counts it
+    for e in entries:   # the optional probe columns: probe path and expected word, always together
+        extra = e["extra"]   # the optional columns of this line
+        if len(extra) >= 2 and (extra[1] or (len(extra) >= 3 and extra[2])):   # a probe path or word is given
+            if len(extra) < 3 or not extra[1] or not extra[2]:   # one half is missing
+                print("line %d: a probe needs both a path and an expected word" % e["line"])   # explains
+                bad += 1   # counts it
+            elif not PROBE_PATH.match(extra[1]) or not PROBE_WORD.match(extra[2]):   # wrong characters
+                print("line %d: probe path must start with / (letters, digits and . _ ~ - only); expected word may hold letters, digits, space and . _ - (up to 40)" % e["line"])   # explains
+                bad += 1   # counts it
     for port, owners in conflicts(entries):   # ports with several owners
         print("conflict: port %d is registered to %s" % (port, " and ".join(owners)))   # shows the owners
         bad += 1   # counts it
