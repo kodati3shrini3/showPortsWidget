@@ -143,6 +143,29 @@ Each tip is one sentence. It says what the value means and whether you need to a
 The tip depends on the value: port 22, a port above 32767 and a grey row each get their own words.
 The texts live in `showPortsWidgetTips.py`; they contain no personal data.
 
+## Quiet background check (optional)
+
+A small timer can run the check without a window, every 5 minutes, while you are logged in.
+
+| What it does | Details |
+|---|---|
+| Looks for conflicts | The same check as the red bar, including the identity probe of the ports you opted in. |
+| Warns once | A new conflict gives one critical desktop popup that stays until you close it. The same conflict does not warn again. When it is gone and comes back, it warns again. At most 3 popups per run; more are summed up in one. |
+| Fills the local register | New ports are added with the same safety rules as the window (one backup before each write, newest 5 kept, private file). Each added port gets one line in the log. `autoAdd.off` switches this off here too. |
+| Keeps a log | `watch.log` in `~/.local/state/showPortsWidget/` (private, at most 500 lines). It is not part of the repository. |
+
+Switch it on, look at it, and switch it off (no admin rights needed):
+
+    ./installWatch.sh --dry-run   # shows what would be created, changes nothing
+    ./installWatch.sh             # creates a systemd user timer and starts it
+    ./showPortsWidgetWatch.sh --test-notify   # shows one harmless test popup
+    tail ~/.local/state/showPortsWidget/watch.log   # what the check did
+    ./installWatch.sh --remove    # stops the timer and removes its two unit files
+
+Popups need `notify-send` (Ubuntu: package `libnotify-bin`) and a desktop session.
+A systemd user timer stops when you log out, unless lingering is enabled for your user (`loginctl enable-linger`); this tool does not switch that on.
+Without a popup the conflict is still written to the log and shown as the red bar the next time you open the window.
+
 ## Your own notes (optional)
 
 Create `~/.config/showPortsWidget/knownPorts.conf` with one line per port, `port|purpose`, for example `8080|My test web server`. This file stays on your machine.
