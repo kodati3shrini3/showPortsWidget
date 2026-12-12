@@ -52,6 +52,11 @@ def clean_name(name):   # makes a section name safe for the memory file: one lin
     name = "".join(c for c in name if c.isprintable() and c not in "\t\r\n")   # drops control characters, tabs and line breaks
     return name.strip()[:MAX_NAME]   # trims and shortens
 
+def notes_folder(tool_dir, tool_dir_writable, data_home):   # where the private notes folder lives: next to the tool when the user may write there (a cloned folder), else in the user's own data folder (an installed package under /usr)
+    if tool_dir_writable:   # a folder the user owns
+        return os.path.join(tool_dir, "myData")   # the folder next to the tool, as before
+    return os.path.join(data_home, "showPortsWidget", "myData")   # the system folder is read-only, so the notes go to the user's own data folder
+
 def state_path():   # where the memory file lives: the user's own config folder
     config = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")   # the standard config folder
     return os.path.join(config, "showPortsWidget", FILE_NAME)   # the file of this tool

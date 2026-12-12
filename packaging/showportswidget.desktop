@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Show Ports
+Comment=List all ports in use, who can reach them and what they are for
+Exec=showportswidget
+Icon=showportswidget
+Terminal=false
+Categories=System;Network;
