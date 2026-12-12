@@ -3,6 +3,8 @@
 # showPortsWidgetTips.py: the short tooltip texts for the cells of the window (plain words, one sentence each, no GTK, no data leaves this file)
 # every function gets the values of the row under the mouse and returns one short sentence, or "" when there is nothing useful to say
 
+import showPortsWidgetSections as grp   # the section names, so that a tip can find the name inside a title with a count
+
 TAB1_COLUMNS = ["port", "proto", "reach", "address", "program", "check", "purpose"]   # the meaning of the seven columns of tab 1, in the order shown
 
 REACH_TIPS = {   # tab 1, Reachable from: the words used by the collector -> what they mean and whether to act
@@ -22,6 +24,26 @@ CHECK_TIPS = {   # tab 1, Check: each note text -> what it means and whether to 
     "new, added to local register": "This port was new, so it was added to your local register. Check that you expect it.",   # auto-add note
     "not in local register": "Your local register has no active line for this port. Add one if you know the app.",   # hint
 }   # end of the check tips
+
+REMEMBER = " Click the arrow to open it; open sections are remembered."   # added to every section tip
+
+SECTION_TIPS = {   # tab 1: the name of a section -> what it holds
+    grp.SEC_THIS: "Ports of programs and services on this computer.",   # this system
+    grp.SEC_DOCKER: "Ports published by Docker containers.",   # docker
+    grp.SEC_K8S: "Ports of Kubernetes services and kubectl forwards.",   # kubernetes
+    grp.SEC_TAILSCALE: "Ports that only your Tailscale devices can reach.",   # tailscale
+    grp.SEC_RESERVED: "Ports kept in your local register that nothing uses now.",   # reserved
+}   # end of the section tips
+
+def section_tip(tab, title):   # a section row: what the section holds, and that open sections are remembered
+    name = grp.base_name(title)   # the name without the count
+    if tab == grp.TAB_PORTS:   # tab 1
+        base = SECTION_TIPS.get(name, "A group of ports.")   # the words of this section
+    elif tab == grp.TAB_K8S:   # tab 2: one section per namespace
+        base = "Services of this namespace."   # same words for every namespace
+    else:   # anything else
+        base = "A group of rows."   # general words
+    return base + REMEMBER   # the whole tip
 
 def words(text):   # counts the words of a tip (used by the tests to keep every tip short)
     return len(text.split())   # words are separated by spaces
@@ -148,7 +170,7 @@ def tab2_tip(column, row):   # tab 2: column = index (Namespace, Service, Addres
 def tab3_tip(column, row):   # tab 3 (other than Open, pencil and truncated notes): column = index in URL_HEADERS, row = the data of the tree row [text, url, app, section flag, weight, icon, editable, note, pencil, where, grey flag, colour]
     if row[3]:   # a section title
         if column == 0:   # only the first column explains the section
-            return "Addresses from one source. Click the arrow at the left to open or close the section."   # section
+            return "Addresses from one source." + REMEMBER   # section
         return ""   # no tip
     where = row[9]   # the Where text of the row
     if column == 0:   # Section / #
