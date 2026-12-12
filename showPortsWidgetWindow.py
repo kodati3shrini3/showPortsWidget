@@ -14,13 +14,15 @@ from gi.repository import Gtk, Gdk, GLib, GdkPixbuf, Pango   # GTK widgets, the 
 SCRIPT = sys.argv[1]   # path of showPortsWidget.sh, given by the shell script
 MAX_PORT = 65535   # highest valid port number
 LOGO_HEIGHT = 24   # height of the logo in pixels, about the height of the capital letters of the first line
-HEADERS = ["Port", "Proto", "Reachable from", "Program", "Purpose"]   # column titles of tab 1
+HEADERS = ["Port", "Proto", "Reachable from", "Address", "Program", "Check", "Purpose"]   # column titles of tab 1
 K8S_HEADERS = ["Namespace", "Service", "Address", "Ports", "Ready backends"]   # column titles of tab 2
 TIPS = [   # plain-language explanation of each column of tab 1
     "The door number a program listens on. Like a room number in a hotel.",   # Port
     "The kind of connection. tcp is a phone call (a steady, checked connection). udp is a postcard (quick, no confirmation).",   # Proto
     "Who can knock on this door: this machine only, the Tailscale network only, or all networks (anyone who can reach this computer).",   # Reachable from
-    "The program that has opened this door. hidden (needs admin) means Linux shows the name only to an administrator.",   # Program
+    "The exact address the door is on. 127.0.0.1 is the IPv4 loopback and [::1] the IPv6 loopback (both this machine only); 0.0.0.0 and [::] mean every address. One port can have separate IPv4 and IPv6 doors, and they may belong to different programs.",   # Address
+    "The program that has opened this door. hidden (needs admin) means Linux shows the name only to an administrator. A kubectl forward shows its process number.",   # Program
+    "A warning for this door. two owners: two different known programs use this port. not in register: your port register does not know this port yet.",   # Check
     "What the door is used for: a Docker container, a Kubernetes service, a well-known service or your own note.",   # Purpose
 ]   # end of the tab 1 explanations
 K8S_TIPS = [   # plain-language explanation of each column of tab 2
@@ -143,8 +145,8 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         row.pack_start(Gtk.Label(label="(0 to %d; shows ports that start with these digits)" % MAX_PORT), False, False, 0)   # explains the limit
         self.notebook = Gtk.Notebook()   # the two tabs
         box.pack_start(self.notebook, True, True, 0)   # the tabs take all free space
-        self.store = Gtk.ListStore(int, str, str, str, str, bool, Gdk.RGBA)   # tab 1 data: the port as a number, four texts, a flag for a grey (registered but not listening) row, and the text colour of the row (grey, red or none)
-        self.filter, page1 = self.make_table(self.store, HEADERS, [0, 1, 2, 3, 4], self.visible, TIPS, 6)   # tab 1 table, sort by the shown columns; column 5 of the data switches the grey text on
+        self.store = Gtk.ListStore(int, str, str, str, str, bool, Gdk.RGBA, str, str)   # tab 1 data: the port as a number, four texts, a flag for a grey (registered but not listening) row, the text colour of the row (grey, red or none), the address and the check text
+        self.filter, page1 = self.make_table(self.store, HEADERS, [0, 1, 2, 7, 3, 8, 4], self.visible, TIPS, 6, [0, 1, 2, 7, 3, 8, 4])   # tab 1 table, sort by the shown columns; column 5 of the data switches the grey text on
         tab1 = Gtk.Label(label="Listening ports on this system")   # title of tab 1
         tab1.set_tooltip_text(TAB_TIPS[0])   # explains tab 1
         self.notebook.append_page(page1, tab1)   # first tab
@@ -165,7 +167,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         self.load()   # first reading
         GLib.timeout_add_seconds(CHECK_SECONDS, self.on_timer)   # from now on a quiet conflict check runs at a fixed interval
 
-    def make_table(self, store, headers, sort_ids, vis_func, tips, grey_col=None):   # builds one filtered, sortable table; returns the filter and the scrollable widget; grey_col is the data column that holds the text colour of the row (empty means the normal colour)
+    def make_table(self, store, headers, sort_ids, vis_func, tips, grey_col=None, cols=None):   # builds one filtered, sortable table; returns the filter and the scrollable widget; grey_col is the data column that holds the text colour of the row (empty means the normal colour); cols lists the data column shown in each table column (default: the first ones in order)
         flt = store.filter_new()   # a view of the data that hides rows that do not match
         flt.set_visible_func(vis_func)   # the rule for hiding rows
         srt = Gtk.TreeModelSort(model=flt)   # a sortable view on top of the filtered one
@@ -174,7 +176,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         view.set_grid_lines(Gtk.TreeViewGridLines.HORIZONTAL)   # thin lines between rows
         for i, title in enumerate(headers):   # one column per header
             renderer = Gtk.CellRendererText()   # draws the text of this column
-            col = Gtk.TreeViewColumn(title, renderer, text=i)   # shows model column i as text
+            col = Gtk.TreeViewColumn(title, renderer, text=cols[i] if cols else i)   # shows the chosen model column as text
             if grey_col is not None:   # this table has coloured rows
                 col.add_attribute(renderer, "foreground-rgba", grey_col)   # the text colour comes from this data column; an empty value means the normal colour
             col.set_sort_column_id(sort_ids[i])   # clicking the title sorts by this model column
@@ -631,9 +633,9 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         n = 0   # port row counter
         for line in out.splitlines():   # one line per port
             f = line.split("\t")   # splits into cells
-            if len(f) == 5 and f[0].isdigit():   # only complete lines with a numeric port
+            if 5 <= len(f) <= 7 and f[0].isdigit():   # only complete lines with a numeric port: port, protocol, reachable from, program, purpose, then address and check
                 hit = int(f[0]) in bad_ports   # True when this port is in conflict
-                self.store.append([int(f[0]), f[1], f[2], f[3], (CONFLICT_WORD + f[4]) if hit else f[4], False, RED_RGBA if hit else None])   # adds the row; red with a warning word when the port is in conflict
+                self.store.append([int(f[0]), f[1], f[2], f[3], (CONFLICT_WORD + f[4]) if hit else f[4], False, RED_RGBA if hit else None, f[5] if len(f) > 5 else "", f[6] if len(f) > 6 else ""])   # adds the row; red with a warning word when the port is in conflict
                 n += 1   # counts it
         self.total = n   # remembers the total
         r = 0   # counter of grey rows
@@ -642,7 +644,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
             if len(f) == 6 and f[0].isdigit():   # a complete line: port, owner, bind, where, status, reason (notice lines start with NOTE and are shown in tab 3)
                 kind = "Reserved for" if f[4] == "reserved" else "Registered, not running:"   # words for the two statuses
                 hit = int(f[0]) in bad_ports   # True when this registered port is in conflict (for example two owners in the register)
-                self.store.append([int(f[0]), "-", "not listening", "-", (CONFLICT_WORD if hit else "") + "%s %s (%s)%s" % (kind, f[1], RESERVED_WHERE.get(f[3], f[3]), (" - " + f[5]) if f[5] else ""), True, RED_RGBA if hit else GREY_RGBA])   # a grey row; red with a warning word when the port is in conflict
+                self.store.append([int(f[0]), "-", "not listening", "-", (CONFLICT_WORD if hit else "") + "%s %s (%s)%s" % (kind, f[1], RESERVED_WHERE.get(f[3], f[3]), (" - " + f[5]) if f[5] else ""), True, RED_RGBA if hit else GREY_RGBA, "-", ""])   # a grey row; red with a warning word when the port is in conflict
                 r += 1   # counts it
         self.total_reserved = r   # remembers how many grey rows there are
         self.kstore.clear()   # removes the old Kubernetes rows

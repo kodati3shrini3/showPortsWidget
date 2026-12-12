@@ -46,9 +46,10 @@ fi   # end of the Kubernetes lookup
 
 declare -A LOCAL_PURPOSE   # port -> purpose written by the owner of this machine
 LOCALCONF="${XDG_CONFIG_HOME:-$HOME/.config}/showPortsWidget/knownPorts.conf"   # optional local list, never part of the repository
+CLAIMS="${XDG_RUNTIME_DIR:-/tmp}/showPortsWidget/claims"   # folder where portForwardClaim.sh keeps one small claim file per running forward
 if [ -r "$LOCALCONF" ]; then while IFS='|' read -r LP LT; do [[ "$LP" =~ ^[0-9]+$ ]] && LOCAL_PURPOSE[$LP]="$LT"; done < "$LOCALCONF"; fi   # loads lines of the form port|purpose and ignores comments and blank lines
 
-collect_rows() {   # prints one tab-separated line per listening port: port, protocol, reachable from, program, purpose
+collect_rows() {   # prints one tab-separated line per listening socket: port, protocol, reachable from, program, purpose, address (IPv4 and IPv6 sockets of one port are separate lines)
   ss -H -lntup 2>/dev/null | while read -r NETID STATE RQ SQ LOCAL PEER PROC; do   # one pass per listening socket
     PORT="${LOCAL##*:}"; A="${LOCAL%:*}"; IFACE=""   # port number, address part, network interface name
     case "$A" in *%*) IFACE="${A#*%}"; A="${A%%\%*}";; esac   # splits an address like 127.0.0.53%lo into address and interface
@@ -61,7 +62,17 @@ collect_rows() {   # prints one tab-separated line per listening port: port, pro
     esac   # end of the address check
     { [ "$IFACE" = tailscale0 ] || [[ "$A" == 100.* ]]; } && SC="Tailscale network only"   # addresses on the Tailscale interface
     PN=$(echo "$PROC" | grep -oE '"[^"]+"' | head -n 1 | tr -d '"')   # program name from ss, empty for root-owned ports
-    if [ -n "${LOCAL_PURPOSE[$PORT]}" ] && [ "$SC" = "Tailscale network only" ]; then PU="${LOCAL_PURPOSE[$PORT]}"   # local knowledge about Tailscale-only ports
+    PID=$(echo "$PROC" | grep -oE 'pid=[0-9]+' | head -n 1 | cut -d= -f2)   # process id from ss, empty for processes of other users
+    PD="${PN:-hidden (needs admin)}"; KPU=""   # text of the Program column; purpose of a kubectl forward (empty for any other program)
+    if [ "$PN" = kubectl ] && [ -n "$PID" ]; then   # a port-forward has its own row and never takes the Docker or Kubernetes name of the port
+      PD="kubectl (pid $PID)"; TGT=""   # the pid tells two forwards apart
+      if [ -r "$CLAIMS/$PORT.claim" ]; then IFS='|' read -r _W KP CT _H < "$CLAIMS/$PORT.claim"; [ "$KP" = "$PID" ] && [[ "$CT" =~ ^[a-z0-9.-]+/[a-z0-9.-]+:[0-9]+$ ]] && TGT="$CT"; fi   # the claim counts only when its kubectl pid is the pid that listens, so a stale claim is ignored
+      if [ -n "$TGT" ]; then KPU="kubectl forward to $TGT (started by the safe script)"   # the target is known from the claim file
+      elif [ -n "${LOCAL_PURPOSE[$PORT]}" ]; then KPU="${LOCAL_PURPOSE[$PORT]}"   # your own note about this port
+      else PP="$(ps -o ppid= -p "$PID" 2>/dev/null | tr -d ' ')"; PPN="$(tr -cd '[:alnum:]._-' < "/proc/$PP/comm" 2>/dev/null)"; KPU="kubectl forward (started by ${PPN:-an unknown program})"; fi   # only the NAME of the parent program is shown, never its arguments
+    fi   # end of the kubectl case
+    if [ -n "$KPU" ]; then PU="$KPU"   # a kubectl forward
+    elif [ -n "${LOCAL_PURPOSE[$PORT]}" ] && [ "$SC" = "Tailscale network only" ]; then PU="${LOCAL_PURPOSE[$PORT]}"   # local knowledge about Tailscale-only ports
     elif [ "$SC" = "Tailscale network only" ]; then PU="Tailscale (tailscaled)"   # Docker and Kubernetes lookups do not apply to Tailscale sockets
     elif [ -n "${DOCKER[$PORT]}" ]; then PU="Docker container ${DOCKER[$PORT]}"   # purpose from Docker
     elif [ -n "${K8S[$PORT]}" ]; then PU="${K8S[$PORT]}"   # purpose from Kubernetes
@@ -69,8 +80,13 @@ collect_rows() {   # prints one tab-separated line per listening port: port, pro
     elif [ -n "${KNOWN[$PORT]}" ]; then PU="${KNOWN[$PORT]}"   # purpose from the well-known table
     elif [ -n "$PN" ]; then PU="used by $PN"   # purpose from the program name
     else PU="unknown (owner not visible without admin)"; fi   # nothing knows this port
-    printf '%s\t%s\t%s\t%s\t%s\n' "$PORT" "$NETID" "$SC" "${PN:-hidden (needs admin)}" "$PU"   # one output row
-  done | sort -t$'\t' -k1,1n -k2,2 -k3,3 | uniq   # sorts by port and removes duplicate IPv4/IPv6 rows
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$PORT" "$NETID" "$SC" "$PD" "$PU" "$A"   # one output row; the last field is the listening address
+  done | sort -t$'\t' -k1,1n -k2,2 -k3,3 -k6,6 | uniq   # sorts by port, protocol, reach and address; removes identical lines
+}
+
+annotated_rows() {   # prints the rows of collect_rows with a seventh field, the Check text ("two owners", "not in register")
+  if [ -f "$REGPY" ] && command -v python3 >/dev/null 2>&1; then collect_rows | python3 "$REGPY" --annotate   # the helper adds the Check text
+  else collect_rows | awk '{print $0 "\t"}'; fi   # without the helper the Check field stays empty
 }
 
 print_urls() {   # prints the web addresses as a numbered list, one block per section (terminal view)
@@ -83,7 +99,7 @@ PYGUI="$(dirname "$SELF")/showPortsWidgetWindow.py"   # the window program writt
 K8SPY="$(dirname "$SELF")/showPortsWidgetK8s.py"   # the program that lists the cluster-internal Kubernetes services
 URLPY="$(dirname "$SELF")/showPortsWidgetUrls.py"   # the program that finds the web addresses
 REGPY="$(dirname "$SELF")/showPortsWidgetRegister.py"   # the program that reads your local port register
-if [ "$1" = "--rows" ]; then collect_rows; exit 0; fi   # tab-separated rows for the window program (no lock needed)
+if [ "$1" = "--rows" ]; then annotated_rows; exit 0; fi   # tab-separated rows for the window program: port, protocol, reachable from, program, purpose, address, check (no lock needed)
 if [ "$1" = "--k8s-rows" ]; then [ -f "$K8SPY" ] && python3 "$K8SPY"; exit 0; fi   # tab-separated Kubernetes rows for the window program
 if [ "$1" = "--url-rows" ]; then [ -f "$URLPY" ] && python3 "$URLPY" "$SELF"; exit 0; fi   # tab-separated web address rows for the window program
 if [ "$1" = "--register-rows" ]; then [ -f "$REGPY" ] && python3 "$REGPY" --rows; exit 0; fi   # tab-separated rows of registered ports that do not listen, for the window program
@@ -101,7 +117,7 @@ if [ "$1" = "--text" ] || { [ "$HAVE_PY" = 0 ] && ! command -v zenity >/dev/null
     CONF="$(collect_rows | python3 "$REGPY" --conflicts)"   # one line per conflict: port, kind, text
     if [ -n "$CONF" ]; then TEXTRC=3; echo "PORT CONFLICTS - CHECK NOW"; echo "$CONF" | awk -F'\t' 'BEGIN{printf "%-6s %-9s %s\n","PORT","KIND","WHAT IS WRONG"} {printf "%-6s %-9s %s\n",$1,toupper($2),$3}'; echo; fi   # prints the table when there is at least one conflict
   fi   # end of the conflict table
-  collect_rows | awk -F'\t' 'BEGIN{printf "%-6s %-5s %-34s %-24s %s\n","PORT","PROTO","REACHABLE FROM","PROGRAM","PURPOSE"} {printf "%-6s %-5s %-34s %-24s %s\n",$1,$2,$3,$4,$5}'   # prints an aligned table
+  annotated_rows | awk -F'\t' 'BEGIN{printf "%-6s %-5s %-16s %-34s %-24s %-24s %s\n","PORT","PROTO","ADDRESS","REACHABLE FROM","PROGRAM","CHECK","PURPOSE"} {printf "%-6s %-5s %-16s %-34s %-24s %-24s %s\n",$1,$2,$6,$3,$4,$7,$5}'   # prints an aligned table
   if [ -f "$REGPY" ] && command -v python3 >/dev/null 2>&1; then   # extra table: ports of your register that do not listen right now
     RES="$(python3 "$REGPY" --rows | grep -v '^NOTE')"   # only the real rows, without notices
     if [ -n "$RES" ]; then echo; echo "RESERVED (in your port register, not listening now)"; echo "$RES" | awk -F'\t' 'BEGIN{printf "%-6s %-26s %-12s %-9s %s\n","PORT","OWNER","WHERE","STATUS","REASON"} {printf "%-6s %-26s %-12s %-9s %s\n",$1,$2,$4,$5,$6}'; fi   # prints the table when there is at least one row
@@ -123,7 +139,7 @@ fi   # end of the single-window check
 
 if [ "$HAVE_PY" = 1 ]; then exec python3 "$PYGUI" "$SELF"; fi   # preferred window: sortable table with port search; the lock on handle 9 stays with it
 while true; do   # window mode: repeats until Close is clicked
-  mapfile -t CELLS < <(collect_rows | tr '\t' '\n')   # turns the rows into a flat list of cells for zenity
-  zenity --list --title="Ports in use ($(( ${#CELLS[@]} / 5 )) listening)" --text="Read-only list. Refresh reads the ports again; Close ends the program." --width=1150 --height=620 --column=Port --column=Proto --column="Reachable from" --column=Program --column=Purpose --ok-label="Refresh" --cancel-label="Close" "${CELLS[@]}" >/dev/null 2>&1   # shows the table; Refresh, Enter or a double-click on a row means OK
+  mapfile -t CELLS < <(annotated_rows | tr '\t' '\n')   # turns the rows into a flat list of cells for zenity
+  zenity --list --title="Ports in use ($(( ${#CELLS[@]} / 7 )) listening)" --text="Read-only list. Refresh reads the ports again; Close ends the program." --width=1150 --height=620 --column=Port --column=Proto --column="Reachable from" --column=Program --column=Purpose --column=Address --column=Check --ok-label="Refresh" --cancel-label="Close" "${CELLS[@]}" >/dev/null 2>&1   # shows the table; Refresh, Enter or a double-click on a row means OK
   [ $? -eq 0 ] || break   # only Close or the window's X ends the loop; anything else reads the ports again
 done   # end of the window loop

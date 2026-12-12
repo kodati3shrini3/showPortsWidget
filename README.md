@@ -80,6 +80,18 @@ The tool only calls a conflict when it can name the live owner with certainty (a
 
 The owner in your register must be part of `namespace/service`, the same rule the conflict check uses. While a forward runs, a small claim file in the runtime folder (`$XDG_RUNTIME_DIR`) records it; it is removed when the forward ends and is emptied at every restart. Ctrl+C stops the forward and gives the claim back. A short start line outside the repository, with your own names and ports in it, is the place for your own shortcuts.
 
+## Every owner of a port
+
+Each listening socket has its own row, so the IPv4 and the IPv6 door of one port can be seen separately, even when two different programs hold them.
+
+| Column | Meaning |
+|---|---|
+| Address | The exact address of the door, for example `127.0.0.1`, `[::1]`, `0.0.0.0` or `[::]`. |
+| Program | For a `kubectl` forward the process number is added, so two forwards can be told apart. |
+| Check | `two owners`: two different known programs use the same port (shown red, with the bar and the dialog). `not in register`: a register exists, but it does not know this port (a hint only). |
+
+A forward started with `portForwardClaim.sh` shows its target in the Purpose column. The target is read from the claim file only while the process number in the file is the process that really listens; an old claim file is ignored. For other forwards only the name of the starting program is shown, never its arguments.
+
 ## Your own notes (optional)
 
 Create `~/.config/showPortsWidget/knownPorts.conf` with one line per port, `port|purpose`, for example `8080|My test web server`. This file stays on your machine.
