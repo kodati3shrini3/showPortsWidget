@@ -9,6 +9,43 @@ A small desktop window that lists every network port your Linux machine is liste
 | Program | The program that owns the port (some owners need admin rights to be visible) |
 | Purpose | Found from Docker containers, Kubernetes services, your own notes, a built-in table of well-known ports, or the program name, in that order |
 
+## Install (Ubuntu and other Debian-based systems)
+
+Three steps. You need your administrator password once.
+
+| Step | What to do |
+|---|---|
+| 1. Download | Open the [Releases page](https://github.com/kodati3shrini3/showPortsWidget/releases), pick the newest release and download the file `showportswidget_<version>_all.deb` (and, if you want to check it, the `.sha256` file next to it). The same file works on ARM64 and x86. |
+| 2. Install | Open a terminal in the folder of the download and run `sudo apt install ./showportswidget_<version>_all.deb` (keep the `./`). apt shows what it adds and asks for a Y. Missing parts such as `python3-gi` come from the official Ubuntu archive. |
+| 3. Use | Open **Show Ports** in the application menu, or run `showportswidget` in a terminal. |
+
+Optional check before step 2: put the `.deb` and the `.sha256` file in one folder and run `sha256sum -c showportswidget_<version>_all.deb.sha256`; it must print `OK`.
+
+Optional popups for new port conflicts, every 5 minutes while you are logged in (no admin rights needed):
+
+    showportswidget-watch on     # starts the quiet background check
+    showportswidget-watch test   # shows one harmless test popup
+    showportswidget-watch log    # shows what the check did
+    showportswidget-watch off    # stops it
+
+To remove the tool: run `showportswidget-watch off` first (if you switched it on), then `sudo apt remove showportswidget`. Your own files stay in your home folder: the register in `~/.config/showPortsWidget/`, the notes in `~/.local/share/showPortsWidget/myData/` and the log in `~/.local/state/showPortsWidget/`. Delete them yourself if you want them gone.
+
+If something does not work:
+
+| What you see | What to do |
+|---|---|
+| `Unable to locate package` or `Unsupported file` | The `./` in front of the file name is missing, or you are not in the folder of the download. |
+| apt says the download is "unsandboxed" or the file cannot be accessed by the `_apt` user | A harmless notice when the file is in your home folder. The install still works. |
+| The window does not open | Run `showportswidget` in a terminal and read the last lines. Check that `python3-gi` and `gir1.2-gtk-3.0` are installed: `dpkg -l python3-gi gir1.2-gtk-3.0`. |
+| The Docker or Kubernetes names are missing | Docker and `kubectl` are optional. Without access to them the tool still shows the ports. For Docker, your user needs to be allowed to use it. |
+| Some programs show "hidden (needs admin)" | Linux hides the owner of ports of other users. This is normal. |
+| No popup appears | Run `showportswidget-watch test`. If it shows nothing, install `libnotify-bin` (`sudo apt install libnotify-bin`) and use a desktop session. |
+| The timer still exists after removing the tool | It skips quietly because the program is gone. Remove it with `systemctl --user disable --now showPortsWidgetWatch.timer`. |
+
+You can also run the tool straight from a clone of this repository, without installing anything: see [Use](#use) and [Requirements](#requirements).
+
+To build the package yourself from a clone: commit your work, then run `packaging/buildDeb.sh` (needs `dpkg-deb`). The result is in `dist/`.
+
 ## The three tabs
 
 | Tab | What it lists | Visible to the operating system? |
@@ -37,6 +74,8 @@ Delete the file to close everything again.
 
 ## Use
 
+From a clone of this repository (an installed package uses the command `showportswidget` instead):
+
     ./showPortsWidget.sh          # opens the window with three tabs: sortable columns (click a title), a port number search on the first two tabs (digits only, up to 65535) and a search box on the third; Refresh reads everything again
     ./showPortsWidget.sh --text   # prints the same tables in the terminal, with the list of web addresses at the end
     ./showPortsWidget.sh --urls   # prints only the web addresses, grouped in sections, in the terminal
@@ -44,6 +83,8 @@ Delete the file to close everything again.
 To create a desktop icon and a menu entry for this tool only, run `./install.sh` (use `./install.sh --remove` to take them away again, `--dry-run` to see what it would do).
 
 ## Requirements
+
+The installation package (see Install) brings the required parts with it. This list is for running from a clone.
 
 | Software | Needed for |
 |---|---|
