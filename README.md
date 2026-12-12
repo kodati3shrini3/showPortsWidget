@@ -120,6 +120,13 @@ For a port with a probe path and an expected word in the register, the window as
 
 The probe is opt-in per port and never contacts anything else. It sends one plain GET request to this machine only (`127.0.0.1` or `[::1]`), without login, cookies, proxy or redirects, and reads at most 64 KB. It runs only when the window opens or Refresh is pressed; the quiet 60-second check reuses the last result, and the terminal modes never probe. Choose a path that answers without a login, because a login page that lacks the word counts as `wrong app`. A port that listens only on a Tailscale or network address is not probed.
 
+## Tooltips
+
+Rest the mouse on a cell, a button, the red bar or the window title and a short tip appears.
+Each tip is one sentence. It says what the value means and whether you need to act.
+The tip depends on the value: port 22, a port above 32767 and a grey row each get their own words.
+The texts live in `showPortsWidgetTips.py`; they contain no personal data.
+
 ## Your own notes (optional)
 
 Create `~/.config/showPortsWidget/knownPorts.conf` with one line per port, `port|purpose`, for example `8080|My test web server`. This file stays on your machine.
