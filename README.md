@@ -89,9 +89,24 @@ Each listening socket has its own row, so the IPv4 and the IPv6 door of one port
 |---|---|
 | Address | The exact address of the door, for example `127.0.0.1`, `[::1]`, `0.0.0.0` or `[::]`. |
 | Program | For a `kubectl` forward the process number is added, so two forwards can be told apart. |
-| Check | `two owners`: two different known programs use the same port (shown red, with the bar and the dialog). `not in register`: a register exists, but it does not know this port (a hint only). |
+| Check | `two owners`: two different known programs use the same port (shown red, with the bar and the dialog). `not in local register`: the local register on this system does not know this port, for example because its line is marked retired (a hint only). `new, added to local register`: the port was not in the local register, so it was added automatically just now (shown once). |
 
 A forward started with `portForwardClaim.sh` shows its target in the Purpose column. The target is read from the claim file only while the process number in the file is the process that really listens; an old claim file is ignored. For other forwards only the name of the starting program is shown, never its arguments.
+
+## The local register fills itself
+
+The port register is a file on your own machine (the local register on this system). Each time the window opens or Refresh is pressed, every listening port that has no line in it yet is added in one pass, so you do not have to type them. The first start creates the file. The new ports show `new, added to local register` once in the Check column and are normal from the next refresh on.
+
+| Rule | Detail |
+|---|---|
+| New line | `port|owner as shown|bind|where|active|first seen <date> (added automatically)` |
+| Never changed | Existing lines are never edited or removed. A port that already has a line, even a retired one, is not added again. |
+| Not added | A port with two different known owners is a conflict, not a new port. |
+| Backup | Before every write one backup `portsRegister.conf.auto-<date>-<time>` is made next to the register. The newest 5 are kept; only files with exactly this name pattern are ever deleted. |
+| Local only | The register and its backups stay on your machine and never go into this repository. The terminal modes and the quiet 60-second check never write. |
+| Off switch | Create an empty file named `autoAdd.off` next to the register to stop adding. |
+
+A port that you do not know about is added as well, so look at the Check column now and then. If you do not want that, use the off switch and add lines by hand.
 
 ## Identity probe (optional)
 
