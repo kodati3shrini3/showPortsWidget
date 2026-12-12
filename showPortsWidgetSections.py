@@ -40,7 +40,13 @@ def section_title(name, count):   # the visible title of a section: the name and
     return "%s (%d)" % (name, count)   # for example: Docker containers (3)
 
 def base_name(title):   # the name of a section without the count, so the memory still works when the count changes
-    return re.sub(r"\s*\(\d+\)\s*$", "", title)   # removes a trailing (number)
+    return re.sub(r"\s*\(\d+(?: of \d+)?\)\s*$", "", title)   # removes a trailing (number) or (number of number)
+
+def search_title(title, shown):   # the title while a search is active: how many rows match out of all rows of the section
+    found = re.search(r"\((\d+)\)\s*$", title)   # the total at the end of the stored title
+    if not found:   # a title without a count stays as it is
+        return title   # unchanged
+    return "%s (%d of %s)" % (base_name(title), shown, found.group(1))   # for example: This system (2 of 37)
 
 def clean_name(name):   # makes a section name safe for the memory file: one line, printable, not too long
     name = "".join(c for c in name if c.isprintable() and c not in "\t\r\n")   # drops control characters, tabs and line breaks
