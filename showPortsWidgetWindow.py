@@ -7,6 +7,8 @@ import os   # builds file paths for the logo
 import subprocess   # runs the shell script that collects the ports
 import sys   # reads the command line
 import threading   # reads the data in the background so the window stays responsive
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))   # lets the window find its sibling file with the tooltip texts
+import showPortsWidgetTips as cell_tips   # the short tooltip texts of the cells
 import gi   # PyGObject, the Python binding of GTK
 gi.require_version("Gtk", "3.0")   # asks for GTK 3
 from gi.repository import Gtk, Gdk, GLib, GdkPixbuf, Pango   # GTK widgets, the GLib main loop helpers, the image loader and the text layout helpers
@@ -146,12 +148,12 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         self.notebook = Gtk.Notebook()   # the two tabs
         box.pack_start(self.notebook, True, True, 0)   # the tabs take all free space
         self.store = Gtk.ListStore(int, str, str, str, str, bool, Gdk.RGBA, str, str)   # tab 1 data: the port as a number, four texts, a flag for a grey (registered but not listening) row, the text colour of the row (grey, red or none), the address and the check text
-        self.filter, page1 = self.make_table(self.store, HEADERS, [0, 1, 2, 7, 3, 8, 4], self.visible, TIPS, 6, [0, 1, 2, 7, 3, 8, 4])   # tab 1 table, sort by the shown columns; column 5 of the data switches the grey text on
+        self.filter, page1 = self.make_table(self.store, HEADERS, [0, 1, 2, 7, 3, 8, 4], self.visible, TIPS, 6, [0, 1, 2, 7, 3, 8, 4], cell_tips.tab1_tip)   # tab 1 table, sort by the shown columns; column 5 of the data switches the grey text on
         tab1 = Gtk.Label(label="Listening ports on this system")   # title of tab 1
         tab1.set_tooltip_text(TAB_TIPS[0])   # explains tab 1
         self.notebook.append_page(page1, tab1)   # first tab
         self.kstore = Gtk.ListStore(str, str, str, str, str, int, bool)   # tab 2 data: five texts, the ready count as a number (for sorting), a flag for the notice row
-        self.kfilter, page2 = self.make_table(self.kstore, K8S_HEADERS, [0, 1, 2, 3, 5], self.visible_k8s, K8S_TIPS)   # tab 2 table; the last column sorts by the number
+        self.kfilter, page2 = self.make_table(self.kstore, K8S_HEADERS, [0, 1, 2, 3, 5], self.visible_k8s, K8S_TIPS, None, None, cell_tips.tab2_tip)   # tab 2 table; the last column sorts by the number
         tab2 = Gtk.Label(label="Kubernetes-only services (virtual ports)")   # title of tab 2
         tab2.set_tooltip_text(TAB_TIPS[1])   # explains tab 2
         self.notebook.append_page(page2, tab2)   # second tab
@@ -159,21 +161,42 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, homogeneous=True)   # row for the two buttons
         box.pack_start(buttons, False, False, 0)   # adds it at the bottom
         close_button = Gtk.Button(label="Close")   # Close button
+        close_button.set_tooltip_text(cell_tips.CLOSE_TIP)   # says what it does
         close_button.connect("clicked", lambda b: Gtk.main_quit())   # ends the program
         buttons.pack_start(close_button, True, True, 0)   # adds it
         self.refresh_button = Gtk.Button(label="Refresh")   # Refresh button
+        self.refresh_button.set_tooltip_text(cell_tips.REFRESH_TIP)   # says what it does, including the adding to the local register
         self.refresh_button.connect("clicked", lambda b: self.load())   # reads everything again
         buttons.pack_start(self.refresh_button, True, True, 0)   # adds it
         self.load()   # first reading
         GLib.timeout_add_seconds(CHECK_SECONDS, self.on_timer)   # from now on a quiet conflict check runs at a fixed interval
 
-    def make_table(self, store, headers, sort_ids, vis_func, tips, grey_col=None, cols=None):   # builds one filtered, sortable table; returns the filter and the scrollable widget; grey_col is the data column that holds the text colour of the row (empty means the normal colour); cols lists the data column shown in each table column (default: the first ones in order)
+    def on_cell_tip(self, view, x, y, keyboard_mode, tooltip, tip_func):   # called when the mouse rests on a table; shows a short explanation of the value under the mouse
+        if keyboard_mode:   # a keyboard request has no mouse position
+            return False   # no tooltip
+        bx, by = view.convert_widget_to_bin_window_coords(x, y)   # turns window coordinates into coordinates inside the rows area
+        hit = view.get_path_at_pos(bx, by)   # which row and column are under the mouse
+        if hit is None:   # empty space
+            return False   # no tooltip
+        path, column, cell_x, cell_y = hit   # the row path and the column
+        model = view.get_model()   # the sorted and filtered data
+        text = tip_func(view.get_columns().index(column), list(model[model.get_iter(path)]))   # the tip for this column and the values of this row
+        if not text:   # nothing useful to say
+            return False   # no tooltip
+        tooltip.set_text(text)   # the sentence
+        view.set_tooltip_cell(tooltip, path, column, None)   # shows it at the cell
+        return True   # the tooltip is handled
+
+    def make_table(self, store, headers, sort_ids, vis_func, tips, grey_col=None, cols=None, tip_func=None):   # builds one filtered, sortable table; returns the filter and the scrollable widget; grey_col is the data column that holds the text colour of the row (empty means the normal colour); cols lists the data column shown in each table column (default: the first ones in order)
         flt = store.filter_new()   # a view of the data that hides rows that do not match
         flt.set_visible_func(vis_func)   # the rule for hiding rows
         srt = Gtk.TreeModelSort(model=flt)   # a sortable view on top of the filtered one
         srt.set_sort_column_id(sort_ids[0], Gtk.SortType.ASCENDING)   # starts sorted by the first column
         view = Gtk.TreeView(model=srt)   # the table widget
         view.set_grid_lines(Gtk.TreeViewGridLines.HORIZONTAL)   # thin lines between rows
+        if tip_func is not None:   # this table explains its cells
+            view.set_has_tooltip(True)   # lets the table show tooltips for its cells
+            view.connect("query-tooltip", self.on_cell_tip, tip_func)   # asks for the tip when the mouse rests on a cell
         for i, title in enumerate(headers):   # one column per header
             renderer = Gtk.CellRendererText()   # draws the text of this column
             col = Gtk.TreeViewColumn(title, renderer, text=cols[i] if cols else i)   # shows the chosen model column as text
@@ -312,8 +335,10 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
                 tip = TIP_RESERVED   # explains the section
             elif title == URL_HEADERS[0] and row[0].startswith(CONFLICT_TITLE):   # the title of the conflict section
                 tip = TIP_CONFLICT   # explains the section
-            else:   # other section rows have no tooltip
-                return False   # no tooltip
+            else:   # the other sections (Docker, Kubernetes, web pages)
+                tip = cell_tips.tab3_tip(URL_HEADERS.index(title), list(row))   # a short explanation of the section
+                if not tip:   # nothing to say for this column
+                    return False   # no tooltip
         elif row[10] and title in (URL_HEADERS[2], URL_HEADERS[5]):   # a reserved row has nothing to open and nothing to edit
             return False   # no tooltip
         elif title == URL_HEADERS[2]:   # the Open column of an address row
@@ -323,14 +348,19 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         elif title == URL_HEADERS[6]:   # the My Notes column of an address row
             note = row[7]   # the note text of this row
             if not note:   # nothing written yet
-                return False   # no tooltip for an empty note
-            layout = view.create_pango_layout(note)   # a text layout in the same font, used only to measure the note
-            need = layout.get_pixel_size()[0] + 16   # width of the note in pixels plus a little room for cell padding
-            if need <= column.get_width():   # the whole note fits in the column
-                return False   # no tooltip is needed
-            tip = note   # the full note becomes the tooltip
-        else:   # other columns have no tooltip
-            return False   # no tooltip
+                tip = cell_tips.tab3_tip(6, list(row))   # tells how to add a note (nothing for a reserved row)
+                if not tip:   # no tip for this row
+                    return False   # no tooltip
+            else:   # a note exists
+                layout = view.create_pango_layout(note)   # a text layout in the same font, used only to measure the note
+                need = layout.get_pixel_size()[0] + 16   # width of the note in pixels plus a little room for cell padding
+                if need <= column.get_width():   # the whole note fits in the column
+                    return False   # no tooltip is needed
+                tip = note   # the full note becomes the tooltip
+        else:   # the other columns: number, address, where, application
+            tip = cell_tips.tab3_tip(URL_HEADERS.index(title), list(row))   # a short explanation of the value
+            if not tip:   # nothing to say
+                return False   # no tooltip
         tooltip.set_text(tip)   # the text chosen above
         view.set_tooltip_cell(tooltip, path, column, None)   # shows it at the pencil
         return True   # the tooltip is handled
@@ -552,6 +582,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         if self.conflicts:   # at least one port conflict
             title += " - %d PORT CONFLICT%s" % (len(self.conflicts), "" if len(self.conflicts) == 1 else "S")   # the title warns too
         self.set_title(title)   # shows the title
+        self.header.set_tooltip_text(cell_tips.title_tip(self.total, self.total_reserved, self.total_k8s, len(self.conflicts)))   # explains the numbers of the title
 
     def apply_conflicts(self, found):   # runs in the window thread: shows or hides the red bar, and opens the dialog when the conflicts are new
         self.conflicts = found   # remembers them; the title uses them
@@ -560,6 +591,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
             if len(found) > BAR_MAX:   # more than fit
                 text += "   |   and %d more (see the Web addresses tab)" % (len(found) - BAR_MAX)   # says so
             self.bar_label.set_text(text)   # puts the words into the bar
+            self.bar.set_tooltip_text(cell_tips.bar_tip({k for p, k, t in found}))   # says what to do about the kinds of conflict that exist now
             self.bar.show()   # shows the bar
         else:   # no conflict
             self.bar.hide()   # hides the bar
