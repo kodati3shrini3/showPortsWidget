@@ -49,6 +49,7 @@ Create `~/.config/showPortsWidget/portsRegister.conf` with one line per port: `p
 | where | `host`, `docker` (published by Docker), `k3s-forward` (a kubectl port-forward) or `clusterip` (exists only inside Kubernetes, so it cannot clash with a host port) |
 | status | `active` (in use), `reserved` (kept free for a planned use) or `retired` (free again) |
 | reason | A short text |
+| target | Optional seventh field, only for `k3s-forward` lines: `namespace/service:port` that the forward points to. `--register-lint` checks its form. |
 
 Registered ports that nothing listens on appear as grey rows in the first and the third tab, so a stopped app's port is not mistaken for a free one. `./showPortsWidget.sh --register-lint` checks the file and reports skipped lines and ports that have two owners.
 
@@ -65,6 +66,19 @@ The tool compares the ports that listen right now with your register and warns i
 The tool only calls a conflict when it can name the live owner with certainty (a Docker container or a Kubernetes service). Where the owner is hidden (programs of other users need admin rights) or only a guess, it stays silent instead of raising a false alarm. A `kubectl port-forward` is not named yet, so a clash with a forward is not detected by this check.
 
 `./showPortsWidget.sh --conflicts` prints only the conflicts, and `--text` prints them first. Both end with exit code 3 when a conflict exists, so a script can react to it.
+
+## Safe port-forward
+
+`./portForwardClaim.sh NAMESPACE SERVICE REMOTE_PORT HOST_PORT` starts `kubectl port-forward` only after it has checked that the host port is free and that your register does not give it to another app. It always binds the forward to the loopback address (`--address` with the IPv4 loopback value), so the forward stays on this machine, and it prints the exact command before it runs. Add `--dry-run` to run the checks and see the command without starting anything. There is no option to force it.
+
+| Situation | Result |
+|---|---|
+| Something already listens on the port | Refused (exit code 3) |
+| The register gives the port to another owner, or for another target | Refused (exit code 3) |
+| The port is not in the register | Starts, and says that a register line would help |
+| Another start already holds the port | Refused (exit code 3) |
+
+The owner in your register must be part of `namespace/service`, the same rule the conflict check uses. While a forward runs, a small claim file in the runtime folder (`$XDG_RUNTIME_DIR`) records it; it is removed when the forward ends and is emptied at every restart. Ctrl+C stops the forward and gives the claim back. A short start line outside the repository, with your own names and ports in it, is the place for your own shortcuts.
 
 ## Your own notes (optional)
 
