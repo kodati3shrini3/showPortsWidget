@@ -15,9 +15,9 @@ A small desktop window that lists every network port your Linux machine is liste
 |---|---|---|
 | Listening ports on this system | Real ports this system listens on, from Docker, Kubernetes (k3s), Tailscale and the system (columns above), in sections: This system, Docker containers, Kubernetes, Tailscale and Reserved, not listening | Yes |
 | Kubernetes-only services (virtual ports) | Services with a private (virtual) address that exist only inside Kubernetes. In one section per namespace. Columns: Namespace, Service, Address, Ports, Ready backends (running copies ready to answer; 0 means nobody stands behind the service) | No, they open no real port |
-| Web addresses | Addresses that answer as a web server, in sections: Docker containers, Kubernetes services, This system, and Program ports, not web pages (addresses that answer with plain text or an error instead of a web page, meant for other programs; closed by default; they get a document icon instead of the browser icon). Columns: Section / #, URL, Open (icon that opens the address in your browser), Where (Docker, Kubernetes or This system), Application, Edit (pencil), My Notes | Both kinds |
+| Web addresses | Addresses that answer as a web server, in sections: Docker containers, Kubernetes services, This system, and Program ports, not web pages (addresses that answer with plain text or an error instead of a web page, meant for other programs; they get a document icon instead of the browser icon). Like every tab, all sections start closed (see Sections). Columns: Section / #, URL, Open (icon that opens the address in your browser), Where (Docker, Kubernetes or This system), Application, Edit (pencil), My Notes | Both kinds |
 
-Rest the mouse on a column title, a tab name, a browser or document icon, a pencil icon, the Program ports heading, a note that is cut off or the search box for a plain-language explanation.
+Rest the mouse on a column title, a tab name, a browser or document icon, a pencil icon, a section title, the Program ports heading, a note that is cut off or the search box for a plain-language explanation.
 
 ## Sections
 
@@ -52,6 +52,7 @@ To create a desktop icon and a menu entry for this tool only, run `./install.sh`
 | `zenity` | A simpler fallback window (no sorting or search) when Python GTK is missing; without both, the table is printed in the terminal |
 | `docker`, `kubectl` | Optional: container and service names as purposes, and the Kubernetes-only services tab |
 | `python3` | The web address finder of the third tab |
+| `notify-send` (Ubuntu: `libnotify-bin`), `systemctl` | Optional: the popups and the timer of the quiet background check |
 
 ## Port register (optional)
 
@@ -119,7 +120,7 @@ The port register is a file on your own machine (the local register on this syst
 | Never changed | Existing lines are never edited or removed. A port that already has a line, even a retired one, is not added again. |
 | Not added | A port with two different known owners is a conflict, not a new port. |
 | Backup | Before every write one backup `portsRegister.conf.auto-<date>-<time>` is made next to the register. The newest 5 are kept; only files with exactly this name pattern are ever deleted. |
-| Local only | The register and its backups stay on your machine and never go into this repository. The terminal modes and the quiet 60-second check never write. |
+| Local only | The register and its backups stay on your machine and never go into this repository. The terminal modes and the quiet 60-second check of the open window never write; the optional background check does (see Quiet background check). |
 | Off switch | Create an empty file named `autoAdd.off` next to the register to stop adding. |
 
 A port that you do not know about is added as well, so look at the Check column now and then. If you do not want that, use the off switch and add lines by hand.
@@ -134,13 +135,14 @@ For a port with a probe path and an expected word in the register, the window as
 | `wrong app` | Something answered, but without the word. Shown as a red conflict, with the bar and the dialog. |
 | `no answer` | Nobody answered within 2 seconds. A hint only. |
 
-The probe is opt-in per port and never contacts anything else. It sends one plain GET request to this machine only (`127.0.0.1` or `[::1]`), without login, cookies, proxy or redirects, and reads at most 64 KB. It runs only when the window opens or Refresh is pressed; the quiet 60-second check reuses the last result, and the terminal modes never probe. Choose a path that answers without a login, because a login page that lacks the word counts as `wrong app`. A port that listens only on a Tailscale or network address is not probed.
+The probe is opt-in per port and never contacts anything else. It sends one plain GET request to this machine only (`127.0.0.1` or `[::1]`), without login, cookies, proxy or redirects, and reads at most 64 KB. It runs only when the window opens or Refresh is pressed; the quiet 60-second check of the open window reuses the last result, the optional background check probes once per run (every 5 minutes), and the terminal modes never probe. Choose a path that answers without a login, because a login page that lacks the word counts as `wrong app`. A port that listens only on a Tailscale or network address is not probed.
 
 ## Tooltips
 
 Rest the mouse on a cell, a button, the red bar or the window title and a short tip appears.
 Each tip is one sentence. It says what the value means and whether you need to act.
 The tip depends on the value: port 22, a port above 32767 and a grey row each get their own words.
+Section titles have a tip too, and it says that open sections are remembered.
 The texts live in `showPortsWidgetTips.py`; they contain no personal data.
 
 ## Quiet background check (optional)
