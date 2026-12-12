@@ -27,7 +27,7 @@ Every tab is grouped in sections, and each section title shows how many rows it 
 |---|---|
 | Closed at the start | On the very first start every section is closed. |
 | Remembered | Open a section and it is open again after Refresh and after a restart. Close it and it stays closed. |
-| Search | While you type in a search box, the sections that hold a match open and the others disappear. When you clear the box, the sections return to what you left open. |
+| Search | While you type in a search box, the sections that hold a match open and the others disappear. A section title then says how many rows match, for example `This system (2 of 37)`. When you clear the box, the sections return to what you left open. |
 | Conflicts | A section that holds a conflict (a red row) is open while the conflict exists. This is not remembered. |
 | Sorting | Click a column title to sort the rows inside each section. The sections keep their order. |
 
