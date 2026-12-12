@@ -31,7 +31,7 @@ def candidates():   # builds the addresses to try: (section, shown URL, applicat
     found = []   # result list
     seen = set()   # ports already taken, because IPv4 and IPv6 listeners repeat
     for f in rows("--rows"):   # one line per listening port
-        if len(f) != 5 or not f[0].isdigit() or f[1] != "tcp" or f[2] not in ("this machine only", "all networks") or f[0] in seen:   # only complete tcp lines that answer on this machine, once per port
+        if len(f) < 5 or not f[0].isdigit() or f[1] != "tcp" or f[2] not in ("this machine only", "all networks") or f[0] in seen:   # only complete tcp lines (five to seven fields) that answer on this machine, once per port
             continue   # skips the line
         seen.add(f[0])   # remembers the port
         purpose = f[4]   # what the port is used for
