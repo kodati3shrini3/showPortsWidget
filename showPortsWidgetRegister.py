@@ -2,7 +2,7 @@
 # Copyright 2026 Shrinivas Kodati
 # SPDX-License-Identifier: Apache-2.0
 # showPortsWidgetRegister.py: reads your local port register and prints the registered ports that are not listening right now (read-only, standard library only)
-# usage: showPortsWidgetRegister.py [--rows | --lint | --conflicts | --claim PORT NAMESPACE SERVICE REMOTE_PORT]   (--rows prints one tab-separated line per reserved port; --lint checks the register file and prints problems; --conflicts reads the live port rows from the standard input and prints one line per port conflict; --claim checks whether a kubectl port-forward may use a host port)
+# usage: showPortsWidgetRegister.py [--rows | --lint | --conflicts | --annotate | --claim PORT NAMESPACE SERVICE REMOTE_PORT]   (--rows prints one tab-separated line per reserved port; --lint checks the register file and prints problems; --conflicts reads the live port rows from the standard input and prints one line per port conflict; --annotate reads the live port rows from the standard input and adds the Check text as a last field; --claim checks whether a kubectl port-forward may use a host port)
 # file:  ~/.config/showPortsWidget/portsRegister.conf, one line per port: port|owner|bind|where|status|reason|target   (target is optional: namespace/service:port of a port-forward; blank lines and lines starting with # are ignored)
 import os   # builds the file path and reads environment settings
 import re   # removes control characters from the text of the register
@@ -80,13 +80,34 @@ def conflicts(entries):   # ports that the register gives to more than one owner
             owners.setdefault(e["port"], set()).add(e["owner"])   # adds the owner of this port
     return sorted((p, sorted(o)) for p, o in owners.items() if len(o) > 1)   # only ports with two or more owners
 
-def parse_rows(text):   # turns the tab-separated rows of showPortsWidget.sh --rows into tuples (port, protocol, reachable from, program, purpose)
+def parse_rows(text):   # turns the tab-separated rows of showPortsWidget.sh into tuples (port, protocol, reachable from, program, purpose); further fields (address, check) are ignored here
     rows = []   # the result
     for line in text.splitlines():   # one line per listening socket
         f = line.split("\t")   # splits into cells
-        if len(f) == 5 and f[0].isascii() and f[0].isdigit():   # only complete lines with a numeric port
+        if len(f) >= 5 and f[0].isascii() and f[0].isdigit():   # only complete lines with a numeric port
             rows.append((int(f[0]), f[1], f[2], f[3], f[4]))   # keeps the row
     return rows   # hands the rows back
+
+def identity(program, purpose, reach):   # who owns a socket, as far as the widget knows for certain; None when the owner is not known (or when the socket is a Tailscale forward, which is meant to share the port number with a local app)
+    if reach == "Tailscale network only" or purpose.startswith("Tailscale"):   # a tailnet forward is not a second owner
+        return None   # not counted
+    if program.startswith("kubectl"):   # a port-forward process: its pid and its purpose text tell two forwards apart
+        return "%s: %s" % (program, purpose)   # for example "kubectl (pid 12): kubectl forward to ..."
+    if purpose.startswith(DEFINITE):   # a Docker container or a Kubernetes service that the widget can name
+        return purpose   # the name is the identity
+    return None   # unknown owner
+
+def two_owner_ports(rows):   # ports where two or more different, known owners listen: {port: [identities]}
+    owners = {}   # (port, protocol) -> identities
+    for port, proto, reach, program, purpose in rows:   # every live socket
+        who = identity(program, purpose, reach)   # its owner, if known
+        if who:   # only known owners count
+            owners.setdefault((port, proto), set()).add(who)   # remembers it
+    result = {}   # port -> identities
+    for (port, proto), who in owners.items():   # every port and protocol
+        if len(who) > 1:   # two or more different owners
+            result.setdefault(port, set()).update(who)   # a conflict
+    return {p: sorted(w) for p, w in result.items()}   # sorted lists for stable output
 
 def find_conflicts(rows, entries):   # compares the live rows with the register; returns a sorted list of (port, kind, text); kinds: register, owner, programs
     found = set()   # a set, so the same finding is never listed twice (for example tcp and udp rows)
@@ -105,10 +126,30 @@ def find_conflicts(rows, entries):   # compares the live rows with the register;
             text = (purpose + " " + program).lower()   # what the widget knows about the live owner
             if not any(o.lower() in text for o in owners):   # none of the registered owners is the live owner
                 found.add((port, "owner", "registered for %s, but in use by %s" % (" or ".join(sorted(owners)), purpose)))   # a live conflict
+    twos = two_owner_ports(rows)   # ports with two known owners
+    for port, who in twos.items():   # each of them
+        found.add((port, "owners", "used by %s" % " and by ".join(who)))   # a live conflict
     for (port, proto), progs in programs.items():   # ports with several visible programs
-        if len(progs) > 1:   # two or more different programs on the same port and protocol
+        if len(progs) > 1 and port not in twos:   # two or more different programs on the same port and protocol (a port that is already reported as two owners is not reported twice)
             found.add((port, "programs", "two programs on %s port %d: %s" % (proto, port, ", ".join(sorted(progs)))))   # a live conflict
     return sorted(found)   # stable order: by port, then kind
+
+def annotate():   # reads six-field rows (port, protocol, reachable from, program, purpose, address) from the standard input and prints them with a seventh field: the Check text
+    entries, problems, have = load(register_path())   # the register (it may be missing)
+    lines = sys.stdin.read(MAX_BYTES).splitlines()   # the live rows
+    twos = two_owner_ports(parse_rows("\n".join(lines)))   # ports with two known owners
+    registered = {e["port"] for e in entries if e["status"] != "retired" and e["where"] != "clusterip"}   # host ports the register knows
+    for line in lines:   # one line per socket
+        f = line.split("\t")   # splits into cells
+        if len(f) < 5 or not f[0].isascii() or not f[0].isdigit():   # not a port row
+            continue   # skipped
+        port = int(f[0])   # the port number
+        notes = []   # the Check texts for this row
+        if port in twos:   # two known owners use this port
+            notes.append("two owners")   # the warning
+        if have and port not in registered:   # a register exists, but it does not know this port
+            notes.append("not in register")   # a hint, not an alarm
+        print("\t".join((f + [""] * 6)[:6] + ["; ".join(notes)]))   # six fields (padded if needed) plus the Check text
 
 def print_conflicts():   # reads the live rows from the standard input, prints one tab-separated line per conflict and returns the exit code
     entries, problems, found = load(register_path())   # the register (it may be missing; then only live findings are possible)
@@ -186,10 +227,12 @@ if __name__ == "__main__":   # runs only when started as a program
         code, words = claim(int(a[0]), a[1], a[2], int(a[3]))   # the decision
         print(words)   # the reason in plain words
         sys.exit(code)   # the exit code tells the answer
+    elif mode == "--annotate":   # add the Check text to the live rows (standard input)
+        annotate()   # prints the rows
     elif mode == "--conflicts":   # compare the live rows (standard input) with the register
         sys.exit(print_conflicts())   # prints the conflicts and ends with their exit code
     elif mode == "--rows":   # print the reserved rows
         print_rows()   # prints them
     else:   # anything else
-        print("usage: showPortsWidgetRegister.py [--rows | --lint | --conflicts | --claim PORT NAMESPACE SERVICE REMOTE_PORT]", file=sys.stderr)   # tells the correct use
+        print("usage: showPortsWidgetRegister.py [--rows | --lint | --conflicts | --annotate | --claim PORT NAMESPACE SERVICE REMOTE_PORT]", file=sys.stderr)   # tells the correct use
         sys.exit(2)   # exit code for a wrong command line
