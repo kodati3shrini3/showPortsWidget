@@ -8,7 +8,7 @@ import os   # builds the file path and reads environment settings
 import re   # removes control characters from the text of the register
 import subprocess   # runs ss to learn which ports listen right now
 import sys   # reads the command line and sets the exit code
-import time   # the age of the saved probe result
+import time   # the age of the saved probe result, and the date in a backup name
 import fcntl   # a lock, so that two readers of the same window do not probe twice
 import urllib.request   # the identity probe: one plain GET request to this machine
 import urllib.error   # the errors of that request
@@ -25,6 +25,12 @@ CLAIM_BUSY = 12   # exit code of --claim: something listens on the port right no
 CLAIM_UNKNOWN = 13   # exit code of --claim: the listening ports cannot be checked
 NAME = r"[a-z0-9]([-a-z0-9.]*[a-z0-9])?"   # a Kubernetes name: lower-case letters, digits, dashes and dots
 TARGET = re.compile(r"^" + NAME + "/" + NAME + r":[0-9]{1,5}$")   # the target of a port-forward: namespace/service:port
+AUTO_KEEP = 5   # how many automatic backups of the register are kept
+AUTO_MAX = 500   # at most 500 ports are added in one pass
+AUTO_BACKUP = re.compile(r"^portsRegister\.conf\.auto-[0-9]{8}-[0-9]{6}$")   # the exact name of an automatic backup; nothing else is ever deleted
+AUTO_HEADER = ("# Local port register on this system. It was created automatically by showPortsWidget, stays on this machine and never goes into the repository.\n"
+               "# columns: port|owner|bind|where|status|reason|target|probePath|expectedWord\n")   # the first lines of a register that the program creates
+NEW_NOTE = "new, added to local register"   # the Check text of a port that was just added
 PROBE_PATH = re.compile(r"^/[A-Za-z0-9._~/-]{0,100}$")   # the probe path: starts with a slash, only simple URL characters, no query and no spaces
 PROBE_WORD = re.compile(r"^[A-Za-z0-9 ._-]{1,40}$")   # the expected word: letters, digits, space, dot, underscore, dash
 PROBE_SECONDS = 2   # one probe waits at most 2 seconds
@@ -227,6 +233,105 @@ def run_probes(text, entries):   # probes the opted-in ports; the mode comes fro
         if lock:   # a lock was opened
             lock.close()   # releases it
 
+def safe_text(text):   # makes a text fit one register field: no pipe, no control characters, at most 60 characters
+    return clean(text.replace("|", "/"))[:60] or "unknown"   # a pipe would split the field
+
+def owner_text(program, purpose):   # the owner of a live port, as the window shows it
+    for prefix in DEFINITE:   # a Docker container or a Kubernetes service is named exactly
+        if purpose.startswith(prefix):   # for example "Docker container pgadmin"
+            return safe_text(purpose[len(prefix):].split(" ")[0])   # the name after the prefix
+    if program.startswith("kubectl"):   # a port-forward
+        return "kubectl"   # its program
+    if purpose.startswith("Tailscale"):   # a Tailscale door
+        return "tailscale"   # the program behind it
+    if purpose.startswith("usually: "):   # a well-known port
+        return safe_text(purpose[len("usually: "):])   # for example "SSH remote login"
+    if program and not program.startswith("hidden"):   # a visible program name
+        return safe_text(program)   # the program
+    return "unknown"   # nothing is known
+
+def bind_text(addresses):   # where a port listens: loopback, all, or a specific address
+    if addresses & {"0.0.0.0", "[::]", "*"}:   # every address
+        return "all"   # open to all networks
+    if addresses <= {"127.0.0.1", "[::1]"} or all(a.startswith("127.") for a in addresses):   # only loopback
+        return "loopback"   # this machine only
+    return safe_text(sorted(addresses)[0])   # a specific address
+
+def auto_off():   # True when the user switched automatic adding off (an empty file named autoAdd.off next to the register)
+    return os.path.exists(os.path.join(os.path.dirname(register_path()), "autoAdd.off"))   # the switch
+
+def rotate_backups(folder):   # keeps the newest AUTO_KEEP automatic backups and deletes older ones; touches only files with the exact automatic name
+    names = sorted(n for n in os.listdir(folder) if AUTO_BACKUP.match(n))   # the date is in the name, so name order is time order
+    for old in names[:-AUTO_KEEP] if len(names) > AUTO_KEEP else []:   # all but the newest ones
+        full = os.path.join(folder, old)   # the full path
+        if os.path.isfile(full) and not os.path.islink(full):   # a real file, not a link
+            os.remove(full)   # deletes it
+
+def auto_add(text, entries):   # adds every live port that the local register does not know; returns {port: owner} of the added ports (empty when nothing was added or writing failed)
+    if auto_off():   # switched off by the user
+        return {}   # nothing
+    live = {}   # port -> list of (protocol, reach, program, purpose, address)
+    for line in text.splitlines():   # the live rows
+        f = line.split("\t")   # the cells
+        if len(f) >= 6 and f[0].isascii() and f[0].isdigit() and int(f[0]) > 0:   # a row with a port and an address
+            live.setdefault(int(f[0]), []).append((f[1], f[2], f[3], f[4], f[5]))   # remembers the row
+    if not live:   # nothing listens
+        return {}   # nothing
+    path = register_path()   # the register file
+    folder = os.path.dirname(path)   # its folder
+    lock = None   # the lock handle
+    cache = cache_file()   # a private folder for the lock
+    try:   # any problem means: add nothing
+        if cache:   # two programs must not write at the same time
+            lock = open(os.path.join(os.path.dirname(cache), "register.lock"), "a")   # the lock file
+            fcntl.flock(lock, fcntl.LOCK_EX)   # waits for the other writer
+        entries, problems, found = load(path)   # reads the register again, inside the lock
+        old = ""   # the old file text
+        if found:   # a register exists
+            if os.path.getsize(path) > MAX_BYTES:   # larger than the program reads: never rewrite a file that is only partly read
+                return {}   # nothing
+            with open(path, encoding="utf-8", errors="replace") as fh:   # opens it
+                old = fh.read()   # the whole text
+            if len(old.splitlines()) > MAX_LINES:   # more lines than the program reads
+                return {}   # nothing
+        known = {e["port"] for e in entries if e["where"] != "clusterip"}   # host ports that have a line (any status, so a retired port is not added again)
+        twos = two_owner_ports([(int(p), r[0], r[1], r[2], r[3]) for p, rs in live.items() for r in rs])   # ports with two known owners are a conflict, not a new port
+        missing = sorted(p for p in live if p not in known and p not in twos)[:AUTO_MAX]   # the ports to add
+        if not missing:   # nothing new
+            return {}   # nothing written, no backup
+        os.makedirs(folder, mode=0o700, exist_ok=True)   # the register folder
+        stamp = time.strftime("%Y%m%d-%H%M%S")   # date and time for the backup name
+        if found and old:   # an old register is backed up first
+            backup = os.path.join(folder, "portsRegister.conf.auto-" + stamp)   # the backup name
+            if not os.path.exists(backup):   # one backup per second is enough
+                fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)   # a private file
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:   # opens it for writing
+                    fh.write(old)   # the copy
+        added = {}   # port -> owner
+        new_lines = ""   # the lines to append
+        for port in missing:   # every new port
+            rows = sorted(live[port], key=lambda r: r[0] != "tcp")   # tcp rows first
+            proto, reach, program, purpose, address = rows[0]   # the row that describes the port
+            owner = owner_text(program, purpose)   # who it is
+            where = "docker" if purpose.startswith("Docker container ") else ("k3s-forward" if program.startswith("kubectl") else "host")   # which address space
+            bind = bind_text({r[4] for r in rows})   # where it listens
+            new_lines += "%d|%s|%s|%s|active|first seen %s (added automatically)\n" % (port, owner, bind, where, time.strftime("%Y-%m-%d"))   # one register line
+            added[port] = owner   # remembers it
+        body = old if (old == "" or old.endswith("\n")) else old + "\n"   # the old text, ending with a line break
+        tmp = path + ".%d.tmp" % os.getpid()   # a temporary name
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # a private file
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:   # opens it for writing
+            fh.write((body if found else AUTO_HEADER) + new_lines)   # the old text (or a header for a new register) plus the new lines
+        os.replace(tmp, path)   # replaces the register at once
+        os.chmod(path, 0o600)   # private
+        rotate_backups(folder)   # keeps only the newest backups
+        return added   # the result
+    except OSError:   # no access, disk full and so on
+        return {}   # nothing was added
+    finally:   # always
+        if lock:   # a lock was opened
+            lock.close()   # releases it
+
 def find_conflicts(rows, entries, probes=None):   # compares the live rows with the register; returns a sorted list of (port, kind, text); kinds: register, owner, programs
     found = set()   # a set, so the same finding is never listed twice (for example tcp and udp rows)
     for port, owners in conflicts(entries):   # the register gives one port to two owners
@@ -261,6 +366,9 @@ def annotate():   # reads six-field rows (port, protocol, reachable from, progra
     lines = sys.stdin.read(MAX_BYTES).splitlines()   # the live rows
     twos = two_owner_ports(parse_rows("\n".join(lines)))   # ports with two known owners
     probes = run_probes("\n".join(lines), entries)   # identity probe results (empty unless the window asked for them)
+    added = auto_add("\n".join(lines), entries) if os.environ.get("SPW_AUTOADD") == "1" else {}   # ports added to the local register now (only when the window asked for it)
+    if added:   # the register has changed
+        entries, problems, have = load(register_path())   # reads it again
     registered = {e["port"] for e in entries if e["status"] != "retired" and e["where"] != "clusterip"}   # host ports the register knows
     for line in lines:   # one line per socket
         f = line.split("\t")   # splits into cells
@@ -270,8 +378,10 @@ def annotate():   # reads six-field rows (port, protocol, reachable from, progra
         notes = []   # the Check texts for this row
         if port in twos:   # two known owners use this port
             notes.append("two owners")   # the warning
-        if have and port not in registered:   # a register exists, but it does not know this port
-            notes.append("not in register")   # a hint, not an alarm
+        if port in added:   # this port was just added to the local register
+            notes.append(NEW_NOTE)   # a visible note, shown once
+        elif have and port not in registered:   # a register exists, but it does not know this port
+            notes.append("not in local register")   # a hint, not an alarm
         if f[1] == "tcp" and port in probes:   # the identity probe ran for this port
             notes.append({"ok": "identity ok", "wrong app": "wrong app", "no answer": "no answer"}[probes[port]])   # its result as text
         print("\t".join((f + [""] * 6)[:6] + ["; ".join(notes)]))   # six fields (padded if needed) plus the Check text
