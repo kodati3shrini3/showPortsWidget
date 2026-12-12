@@ -1,0 +1,46 @@
+# buildDeb.yml: builds the installation package (.deb) and publishes it as a GitHub release; it starts ONLY when the owner presses "Run workflow"
+name: Build and publish the .deb package   # the name shown in the Actions tab
+
+on:   # what starts this workflow
+  workflow_dispatch:   # manual start only: there is no automatic start on push, tag or release
+    inputs:   # the value the owner types when pressing the button
+      tag:   # the name of the input
+        description: "Release tag, for example v0.1.1 (must match the Version line in packaging/control)"   # the help text next to the input box
+        required: true   # the owner must type it
+        type: string   # plain text
+
+permissions:   # the rights of the automatic token, kept to the minimum
+  contents: read   # by default the workflow may only read the repository; the job below adds write
+
+jobs:   # the list of jobs
+  build:   # the only job
+    if: github.ref == 'refs/heads/main'   # runs only when started on the main branch, never on another branch
+    runs-on: ubuntu-latest   # a free GitHub-hosted Ubuntu machine (public repositories)
+    permissions:   # the rights of this job
+      contents: write   # needed to create the release and attach the files
+    env:   # values for all steps
+      TAG: ${{ inputs.tag }}   # the typed tag, passed as a variable so it is never pasted into a command text
+      GH_TOKEN: ${{ github.token }}   # the token the gh command needs
+    steps:   # the steps, in order
+      - name: Check out the repository   # step 1: get the files of main
+        uses: actions/checkout@v4   # GitHub's own checkout action, version 4
+
+      - name: Check that the tag matches the package version   # step 2: stops a wrong tag before anything is built
+        run: |   # the commands of this step
+          VERSION="$(sed -n 's/^Version: //p' packaging/control)"   # reads the version from the control file
+          if [ "$TAG" != "v$VERSION" ]; then echo "stopped: tag $TAG does not match version $VERSION in packaging/control"; exit 1; fi   # stops on a mismatch
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "stopped: a release $TAG already exists"; exit 1; fi   # never replaces an existing release
+
+      - name: Build the package   # step 3: the same script you ran on your own computer
+        run: packaging/buildDeb.sh   # builds dist/ with the .deb and its .sha256
+
+      - name: Check that the package holds no private files   # step 4: a last safety check on the finished file
+        run: |   # the commands of this step
+          D="$(mktemp -d)"   # a new empty folder
+          dpkg-deb -x dist/*.deb "$D"   # unpacks the package into it
+          if find "$D" \( -name 'portsRegister.conf*' -o -name 'privateWords*' -o -name 'myData' -o -name 'knownPorts*' -o -name 'myNotes*' \) | grep -q .; then echo "stopped: a private file is inside the package"; exit 1; fi   # stops if a register, notes or private file is inside
+          if grep -r -q -E '/hom[e]/[a-z]' "$D"; then echo "stopped: a home folder path is inside the package"; exit 1; fi   # stops if a personal path is inside
+
+      - name: Create the release   # step 5: publishes the files
+        run: |   # the commands of this step
+          gh release create "$TAG" dist/*.deb dist/*.deb.sha256 --target "$GITHUB_SHA" --title "showPortsWidget ${TAG#v}" --notes "Installation package for Ubuntu and other Debian-based systems. Download the .deb file, then run: sudo apt install ./showportswidget_${TAG#v}_all.deb. Optional: check the download with the .sha256 file. See the Install chapter of the README."   # creates the tag and the release and attaches both files
