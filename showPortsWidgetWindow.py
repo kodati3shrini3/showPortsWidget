@@ -22,7 +22,7 @@ TIPS = [   # plain-language explanation of each column of tab 1
     "Who can knock on this door: this machine only, the Tailscale network only, or all networks (anyone who can reach this computer).",   # Reachable from
     "The exact address the door is on. 127.0.0.1 is the IPv4 loopback and [::1] the IPv6 loopback (both this machine only); 0.0.0.0 and [::] mean every address. One port can have separate IPv4 and IPv6 doors, and they may belong to different programs.",   # Address
     "The program that has opened this door. hidden (needs admin) means Linux shows the name only to an administrator. A kubectl forward shows its process number.",   # Program
-    "A note for this door. two owners: two different known programs use this port. wrong app: the app on this port did not give the expected answer. no answer: the identity probe got no reply. identity ok: the expected answer came. not in register: your port register does not know this port yet.",   # Check
+    "A note for this door. two owners: two different known programs use this port. wrong app: the app on this port did not give the expected answer. no answer: the identity probe got no reply. identity ok: the expected answer came. not in local register: the local register on this system does not know this port (for example it is retired there). new, added to local register: this port was not in the local register on this system, so it was added automatically just now; it is a normal port from the next refresh on.",   # Check
     "What the door is used for: a Docker container, a Kubernetes service, a well-known service or your own note.",   # Purpose
 ]   # end of the tab 1 explanations
 K8S_TIPS = [   # plain-language explanation of each column of tab 2
@@ -609,7 +609,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
 
     def read(self):   # runs in the background thread
         try:   # the script might fail
-            out = subprocess.run([SCRIPT, "--rows"], capture_output=True, text=True, timeout=60, env=dict(os.environ, SPW_PROBE="1")).stdout   # asks the shell script for the port rows; SPW_PROBE=1 allows the identity probe on a refresh
+            out = subprocess.run([SCRIPT, "--rows"], capture_output=True, text=True, timeout=60, env=dict(os.environ, SPW_PROBE="1", SPW_AUTOADD="1")).stdout   # asks the shell script for the port rows; SPW_PROBE=1 allows the identity probe and SPW_AUTOADD=1 the adding of new ports to the local register, both only on a refresh
         except Exception:   # any failure
             out = ""   # shows an empty table
         try:   # kubectl might be slow or missing
