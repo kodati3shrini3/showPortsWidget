@@ -21,7 +21,7 @@ run() {   # runs a command, or only shows it in a dry run
 }   # end of run
 
 service_text() {   # prints the content of the service unit
-  printf '[Unit]\nDescription=showPortsWidget quiet port check\n\n[Service]\nType=oneshot\nExecStart="%s"\nNice=10\nTimeoutStartSec=150\nNoNewPrivileges=yes\n' "$WATCH"   # one run of the check, low priority, a time limit, and no way to gain extra rights
+  printf '[Unit]\nDescription=showPortsWidget quiet port check\nConditionPathExists=%s\n\n[Service]\nType=oneshot\nExecStart="%s"\nNice=10\nTimeoutStartSec=150\nNoNewPrivileges=yes\n' "$WATCH" "$WATCH"   # one run of the check, skipped quietly when the script is gone (for example after the package was removed), low priority, a time limit, and no way to gain extra rights
 }   # end of service_text
 
 timer_text() {   # prints the content of the timer unit
