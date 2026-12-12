@@ -13,6 +13,10 @@ A small desktop window that lists every network port your Linux machine is liste
 
 Three steps. You need your administrator password once.
 
+**Tested on:** Ubuntu 24.04 (ARM64).
+
+**Made for:** Linux systems that use `apt`, such as Ubuntu and other Debian-based systems. apt installs what is missing: `python3`, `python3-gi` and `gir1.2-gtk-3.0` (the window), `iproute2` (the port list), `gawk`, `coreutils`, `util-linux`, `procps` (basic tools) and `libnotify-bin` (the popups); shows you the list before one confirms.
+
 | Step | What to do |
 |---|---|
 | 1. Download | Open the [Releases page](https://github.com/kodati3shrini3/showPortsWidget/releases), pick the newest release and download the file `showportswidget_<version>_all.deb` (and, if you want to check it, the `.sha256` file next to it). The same file works on ARM64 and x86. |
@@ -213,7 +217,7 @@ Without a popup the conflict is still written to the log and shown as the red ba
 
 Create `~/.config/showPortsWidget/knownPorts.conf` with one line per port, `port|purpose`, for example `8080|My test web server`. This file stays on your machine.
 
-In the Web addresses tab, click the pencil in the Edit column to write a note for an address (up to 250 characters; Enter saves, Esc cancels). A note that is longer than its column shows in full when you rest the mouse on it. Notes are saved in a `myData` folder next to the tool and are tied to the application name and port, so they survive when a Kubernetes address changes. The folder is excluded by `.gitignore`, so your notes never go to Git. Notes are stored as plain text: do not put passwords or other secrets in them.
+In the Web addresses tab, click the pencil in the Edit column to write a note for an address (up to 250 characters; Enter saves, Esc cancels). A note that is longer than its column shows in full when you rest the mouse on it. Notes are saved in a `myData` folder next to the tool (when you installed the package: in `~/.local/share/showPortsWidget/myData/`) and are tied to the application name and port, so they survive when a Kubernetes address changes. The folder is excluded by `.gitignore`, so your notes never go to Git. Notes are stored as plain text: do not put passwords or other secrets in them.
 
 ## Limits
 
