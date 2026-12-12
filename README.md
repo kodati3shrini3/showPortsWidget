@@ -13,11 +13,27 @@ A small desktop window that lists every network port your Linux machine is liste
 
 | Tab | What it lists | Visible to the operating system? |
 |---|---|---|
-| Listening ports on this system | Real ports this system listens on, from Docker, Kubernetes (k3s), Tailscale and the system (columns above) | Yes |
-| Kubernetes-only services (virtual ports) | Services with a private (virtual) address that exist only inside Kubernetes. Columns: Namespace, Service, Address, Ports, Ready backends (running copies ready to answer; 0 means nobody stands behind the service) | No, they open no real port |
+| Listening ports on this system | Real ports this system listens on, from Docker, Kubernetes (k3s), Tailscale and the system (columns above), in sections: This system, Docker containers, Kubernetes, Tailscale and Reserved, not listening | Yes |
+| Kubernetes-only services (virtual ports) | Services with a private (virtual) address that exist only inside Kubernetes. In one section per namespace. Columns: Namespace, Service, Address, Ports, Ready backends (running copies ready to answer; 0 means nobody stands behind the service) | No, they open no real port |
 | Web addresses | Addresses that answer as a web server, in sections: Docker containers, Kubernetes services, This system, and Program ports, not web pages (addresses that answer with plain text or an error instead of a web page, meant for other programs; closed by default; they get a document icon instead of the browser icon). Columns: Section / #, URL, Open (icon that opens the address in your browser), Where (Docker, Kubernetes or This system), Application, Edit (pencil), My Notes | Both kinds |
 
 Rest the mouse on a column title, a tab name, a browser or document icon, a pencil icon, the Program ports heading, a note that is cut off or the search box for a plain-language explanation.
+
+## Sections
+
+Every tab is grouped in sections, and each section title shows how many rows it holds.
+
+| Behaviour | Details |
+|---|---|
+| Closed at the start | On the very first start every section is closed. |
+| Remembered | Open a section and it is open again after Refresh and after a restart. Close it and it stays closed. |
+| Search | While you type in a search box, the sections that hold a match open and the others disappear. When you clear the box, the sections return to what you left open. |
+| Conflicts | A section that holds a conflict (a red row) is open while the conflict exists. This is not remembered. |
+| Sorting | Click a column title to sort the rows inside each section. The sections keep their order. |
+
+The choice is saved in `sectionsOpen.conf` in your own config folder (`~/.config/showPortsWidget/`), as a private file (mode 600).
+It holds only the tab and the section names, never ports, addresses or notes, and it is not part of the repository.
+Delete the file to close everything again.
 
 ## Use
 
