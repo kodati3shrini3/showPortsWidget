@@ -9,6 +9,7 @@ import sys   # reads the command line
 import threading   # reads the data in the background so the window stays responsive
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))   # lets the window find its sibling file with the tooltip texts
 import showPortsWidgetTips as cell_tips   # the short tooltip texts of the cells
+import showPortsWidgetSections as grp   # the sections of the tabs and the memory of the sections that were left open
 import gi   # PyGObject, the Python binding of GTK
 gi.require_version("Gtk", "3.0")   # asks for GTK 3
 from gi.repository import Gtk, Gdk, GLib, GdkPixbuf, Pango   # GTK widgets, the GLib main loop helpers, the image loader and the text layout helpers
@@ -108,6 +109,12 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         if logo is not None:   # only when a logo was found
             self.header.pack_start(logo)   # logo at the left of the title bar
         self.set_titlebar(self.header)   # uses this bar as the title bar of the window
+        self.open_state = grp.load_state()   # the sections the user left open the last time, per tab (nothing open on the very first start)
+        self.restoring = False   # True while the program itself opens or closes sections, so that this is not mistaken for a choice of the user
+        self.views = {}   # the tree widget of each tab, by tab key
+        self.sec_cols = {grp.TAB_PORTS: 10, grp.TAB_K8S: 7, grp.TAB_URLS: 3}   # the data column that marks a section row, in each tab
+        self.title_cols = {grp.TAB_PORTS: 9, grp.TAB_K8S: 0, grp.TAB_URLS: 0}   # the data column that holds the title of a section row, in each tab
+        self.forced = {t: set() for t in grp.TABS}   # sections that must stay open now because a conflict (red row) is inside, per tab
         self.total = 0   # number of port rows read (tab 1)
         self.total_k8s = 0   # number of Kubernetes service rows read (tab 2)
         self.total_reserved = 0   # number of registered ports that do not listen, shown grey in tab 1
@@ -130,7 +137,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         self.bar_label.show()   # the text is visible as soon as the bar is
         self.bar.get_content_area().add(self.bar_label)   # puts the text into the bar
         box.pack_start(self.bar, False, False, 0)   # the bar sits above everything else, so it cannot be overlooked
-        info = Gtk.Label(label="Read-only lists. Click a column title to sort. Type a port number to search (first two tabs; the Web addresses tab has its own search).", xalign=0)   # instruction line
+        info = Gtk.Label(label="Read-only lists in sections. Click the arrow of a section to open it; the window remembers which ones you left open. Click a column title to sort. Type a port number to search (first two tabs; the Web addresses tab has its own search).", xalign=0)   # instruction line
         box.pack_start(info, False, False, 0)   # adds it at the top
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)   # row for the search box
         box.pack_start(row, False, False, 0)   # adds it below the instruction
@@ -147,13 +154,13 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         row.pack_start(Gtk.Label(label="(0 to %d; shows ports that start with these digits)" % MAX_PORT), False, False, 0)   # explains the limit
         self.notebook = Gtk.Notebook()   # the two tabs
         box.pack_start(self.notebook, True, True, 0)   # the tabs take all free space
-        self.store = Gtk.ListStore(int, str, str, str, str, bool, Gdk.RGBA, str, str)   # tab 1 data: the port as a number, four texts, a flag for a grey (registered but not listening) row, the text colour of the row (grey, red or none), the address and the check text
-        self.filter, page1 = self.make_table(self.store, HEADERS, [0, 1, 2, 7, 3, 8, 4], self.visible, TIPS, 6, [0, 1, 2, 7, 3, 8, 4], cell_tips.tab1_tip)   # tab 1 table, sort by the shown columns; column 5 of the data switches the grey text on
+        self.store = Gtk.TreeStore(int, str, str, str, str, bool, Gdk.RGBA, str, str, str, bool)   # tab 1 data: the port as a number, four texts, a flag for a grey (registered but not listening) row, the text colour of the row (grey, red or none), the address, the check text, the title of a section row and a flag that marks a section row
+        self.filter, page1 = self.make_table(self.store, HEADERS, [0, 1, 2, 7, 3, 8, 4], self.visible, TIPS, 6, [0, 1, 2, 7, 3, 8, 4], cell_tips.tab1_tip, grp.TAB_PORTS, grp.TAB1_ORDER)   # tab 1 table, sort by the shown columns; column 5 of the data switches the grey text on
         tab1 = Gtk.Label(label="Listening ports on this system")   # title of tab 1
         tab1.set_tooltip_text(TAB_TIPS[0])   # explains tab 1
         self.notebook.append_page(page1, tab1)   # first tab
-        self.kstore = Gtk.ListStore(str, str, str, str, str, int, bool)   # tab 2 data: five texts, the ready count as a number (for sorting), a flag for the notice row
-        self.kfilter, page2 = self.make_table(self.kstore, K8S_HEADERS, [0, 1, 2, 3, 5], self.visible_k8s, K8S_TIPS, None, None, cell_tips.tab2_tip)   # tab 2 table; the last column sorts by the number
+        self.kstore = Gtk.TreeStore(str, str, str, str, str, int, bool, bool)   # tab 2 data: five texts, the ready count as a number (for sorting), a flag for the notice row and a flag that marks a section row (one section per namespace)
+        self.kfilter, page2 = self.make_table(self.kstore, K8S_HEADERS, [0, 1, 2, 3, 5], self.visible_k8s, K8S_TIPS, None, None, cell_tips.tab2_tip, grp.TAB_K8S, None)   # tab 2 table; the last column sorts by the number
         tab2 = Gtk.Label(label="Kubernetes-only services (virtual ports)")   # title of tab 2
         tab2.set_tooltip_text(TAB_TIPS[1])   # explains tab 2
         self.notebook.append_page(page2, tab2)   # second tab
@@ -180,19 +187,113 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
             return False   # no tooltip
         path, column, cell_x, cell_y = hit   # the row path and the column
         model = view.get_model()   # the sorted and filtered data
-        text = tip_func(view.get_columns().index(column), list(model[model.get_iter(path)]))   # the tip for this column and the values of this row
+        row = list(model[model.get_iter(path)])   # the values of this row
+        if row[self.sec_cols[view.spw_tab]]:   # a section title
+            text = cell_tips.section_tip(view.spw_tab, row[self.title_cols[view.spw_tab]]) if view.get_columns().index(column) == 0 else ""   # only the first column explains the section
+        else:   # an ordinary row
+            text = tip_func(view.get_columns().index(column), row)   # the tip for this column and the values of this row
         if not text:   # nothing useful to say
             return False   # no tooltip
         tooltip.set_text(text)   # the sentence
         view.set_tooltip_cell(tooltip, path, column, None)   # shows it at the cell
         return True   # the tooltip is handled
 
-    def make_table(self, store, headers, sort_ids, vis_func, tips, grey_col=None, cols=None, tip_func=None):   # builds one filtered, sortable table; returns the filter and the scrollable widget; grey_col is the data column that holds the text colour of the row (empty means the normal colour); cols lists the data column shown in each table column (default: the first ones in order)
+    def compare_rows(self, model, a, b, data):   # the sort rule of tabs 1 and 2: sections keep a fixed order (also when sorting downwards), the rows inside a section follow the chosen column
+        col, sec_col, title_col, order, srt = data   # the column to sort by, the section marker column, the title column, the fixed section order and the sorted model
+        ra, rb = model[a], model[b]   # the two rows
+        direction = srt.get_sort_column_id()[-1]   # the direction of the sort that is active now (the last value, whatever shape the binding returns)
+        flip = -1 if direction == Gtk.SortType.DESCENDING else 1   # GTK reverses the result when sorting downwards; this undoes that for sections
+        if ra[sec_col] or rb[sec_col]:   # at least one section row
+            if ra[sec_col] and rb[sec_col]:   # two sections
+                na, nb = grp.base_name(ra[title_col]), grp.base_name(rb[title_col])   # their names without the counts
+                if order:   # a fixed order is known (tab 1)
+                    ka = order.index(na) if na in order else len(order)   # position of the first
+                    kb = order.index(nb) if nb in order else len(order)   # position of the second
+                else:   # no fixed order: alphabetical (namespaces)
+                    ka, kb = na.casefold(), nb.casefold()   # case-insensitive names
+                return flip * ((ka > kb) - (ka < kb))   # smaller first, whatever the direction
+            return flip * (-1 if ra[sec_col] else 1)   # a section row comes before a loose row
+        va, vb = ra[col], rb[col]   # the two values of the chosen column
+        if isinstance(va, str):   # texts compare without regard to upper or lower case
+            va, vb = va.casefold(), vb.casefold()   # same letters, same order
+        return (va > vb) - (va < vb)   # -1, 0 or 1
+
+    def first_cell(self, column, cell, model, it, data):   # draws the first column: the bold title for a section row, the normal value for any other row
+        sec_col, title_col, value_col = data   # the section marker column, the title column and the value column of this table
+        row = model[it]   # the row to draw
+        if row[sec_col]:   # a section row
+            cell.set_property("text", row[title_col])   # its title with the count
+            cell.set_property("weight", 700)   # bold, like the sections of tab 3
+        else:   # an ordinary row
+            cell.set_property("text", str(row[value_col]))   # the normal value
+            cell.set_property("weight", 400)   # normal weight
+
+    def on_section_toggled(self, view, it, path, tab_key, opened):   # called when a section opens or closes; remembers the choice of the user
+        if self.restoring:   # the program did this itself, it is not a choice
+            return   # nothing to remember
+        model = view.get_model()   # the data of this table
+        row = model[model.get_iter(path)]   # the section that changed
+        name = grp.base_name(row[self.title_cols[tab_key]])   # its name without the count
+        if name in self.forced[tab_key]:   # it is open because of a conflict, not because of a choice
+            return   # nothing to remember
+        if opened:   # the user opened it
+            self.open_state[tab_key].add(name)   # remembers that it is open
+        else:   # the user closed it
+            self.open_state[tab_key].discard(name)   # forgets it
+        grp.save_state(self.open_state)   # writes the small private file
+
+    def searching(self, tab_key):   # True while text is typed in the search box that belongs to this tab
+        if tab_key == grp.TAB_URLS:   # tab 3 has its own box
+            return self.url_entry.get_text().strip() != ""   # a search is active
+        return self.entry.get_text() != ""   # tabs 1 and 2 share the port box
+
+    def apply_sections(self, tab_key):   # opens exactly the sections that should be open: the remembered ones, the ones with a conflict, and all of them while a search is active
+        view = self.views[tab_key]   # the table of this tab
+        model = view.get_model()   # its data
+        sec_col, title_col = self.sec_cols[tab_key], self.title_cols[tab_key]   # where to find section rows and their titles
+        searching = self.searching(tab_key)   # a search shows its matches, so their sections open
+        self.restoring = True   # these changes are made by the program
+        try:   # the flag must be reset whatever happens
+            view.collapse_all()   # everything closed first: this is the default
+            it = model.get_iter_first()   # first top-level row
+            while it is not None:   # all top-level rows
+                row = model[it]   # the row
+                if row[sec_col]:   # only sections can open
+                    name = grp.base_name(row[title_col])   # name without the count
+                    if searching or name in self.open_state[tab_key] or name in self.forced[tab_key]:   # remembered, in conflict, or a search is active
+                        view.expand_row(model.get_path(it), False)   # opens this section
+                it = model.iter_next(it)   # next section
+        finally:   # always
+            self.restoring = False   # later changes are the user's again
+
+    def count_rows(self, model, skip_cols):   # counts the ordinary rows of a tab (below the sections); rows whose flag in one of skip_cols is True are not counted
+        total = 0   # the counter
+        it = model.get_iter_first()   # first top-level row
+        while it is not None:   # goes through the top level
+            row = model[it]   # the top-level row
+            if model.iter_has_child(it):   # a section with rows below it
+                child = model.iter_children(it)   # first row of the section
+                while child is not None:   # all rows of the section
+                    if not any(model[child][c] for c in skip_cols):   # counts it unless a skip flag is set
+                        total += 1   # counted
+                    child = model.iter_next(child)   # next row
+            elif not any(row[c] for c in skip_cols):   # a loose row
+                total += 1   # counted
+            it = model.iter_next(it)   # next top-level row
+        return total
+
+    def make_table(self, store, headers, sort_ids, vis_func, tips, grey_col=None, cols=None, tip_func=None, tab_key=None, order=None):   # builds one filtered, sortable table; returns the filter and the scrollable widget; grey_col is the data column that holds the text colour of the row (empty means the normal colour); cols lists the data column shown in each table column (default: the first ones in order)
         flt = store.filter_new()   # a view of the data that hides rows that do not match
         flt.set_visible_func(vis_func)   # the rule for hiding rows
         srt = Gtk.TreeModelSort(model=flt)   # a sortable view on top of the filtered one
+        for sort_id in sort_ids:   # every sortable column gets a rule that keeps the section rows in their fixed order
+            srt.set_sort_func(sort_id, self.compare_rows, (sort_id, self.sec_cols[tab_key], self.title_cols[tab_key], order, srt))   # sections stay in their order, the rows inside them are sorted
         srt.set_sort_column_id(sort_ids[0], Gtk.SortType.ASCENDING)   # starts sorted by the first column
         view = Gtk.TreeView(model=srt)   # the table widget
+        view.spw_tab = tab_key   # remembers which tab this table is, for the tooltips and the remembered sections
+        self.views[tab_key] = view   # the window finds the table again by its tab key
+        view.connect("row-expanded", self.on_section_toggled, tab_key, True)   # the user opened a section
+        view.connect("row-collapsed", self.on_section_toggled, tab_key, False)   # the user closed a section
         view.set_grid_lines(Gtk.TreeViewGridLines.HORIZONTAL)   # thin lines between rows
         if tip_func is not None:   # this table explains its cells
             view.set_has_tooltip(True)   # lets the table show tooltips for its cells
@@ -202,13 +303,16 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
             col = Gtk.TreeViewColumn(title, renderer, text=cols[i] if cols else i)   # shows the chosen model column as text
             if grey_col is not None:   # this table has coloured rows
                 col.add_attribute(renderer, "foreground-rgba", grey_col)   # the text colour comes from this data column; an empty value means the normal colour
+            if i == 0:   # the first column carries the arrow of the sections, so it also shows the section titles
+                col.set_cell_data_func(renderer, self.first_cell, (self.sec_cols[tab_key], self.title_cols[tab_key], cols[0] if cols else 0))   # a section row shows its bold title, any other row its normal value
+                col.set_min_width(230)   # wide enough for a section title with its count
             col.set_sort_column_id(sort_ids[i])   # clicking the title sorts by this model column
             col.set_resizable(True)   # the user can drag the column width
             label = Gtk.Label(label=title)   # the visible column title
             label.set_tooltip_text(tips[i])   # the explanation shown when the mouse rests on the title
             label.show()   # makes the title visible
             col.set_widget(label)   # uses the label as the column header (clicking it still sorts)
-            col.set_min_width(90)   # no column becomes too narrow
+            col.set_min_width(230 if i == 0 else 90)   # no column becomes too narrow; the first one holds the section titles
             col.set_expand(i == len(headers) - 1)   # the last column takes the spare width so its title is never cut off
             view.append_column(col)   # adds the column to the table
         scroll = Gtk.ScrolledWindow()   # makes the table scrollable
@@ -258,6 +362,10 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         self.url_view = Gtk.TreeView(model=self.url_filter)   # the tree widget; the arrow of a section sits at the left of its title
         self.url_view.set_grid_lines(Gtk.TreeViewGridLines.HORIZONTAL)   # thin lines between rows
         self.url_view.connect("button-press-event", self.on_url_click)   # reacts to a click on the Open word
+        self.url_view.spw_tab = grp.TAB_URLS   # remembers which tab this tree is
+        self.views[grp.TAB_URLS] = self.url_view   # the window finds the tree again by its tab key
+        self.url_view.connect("row-expanded", self.on_section_toggled, grp.TAB_URLS, True)   # the user opened a section
+        self.url_view.connect("row-collapsed", self.on_section_toggled, grp.TAB_URLS, False)   # the user closed a section
         for i, title in enumerate(URL_HEADERS):   # one column per header
             if i == 2:   # the Open column shows an icon
                 col = Gtk.TreeViewColumn(title, Gtk.CellRendererPixbuf(), icon_name=URL_MODEL_COLS[i])   # the icon name comes from data column 5 (empty for section rows, so no icon there)
@@ -478,18 +586,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
 
     def on_url_search(self, entry):   # called after the search box of tab 3 changed
         self.url_filter.refilter()   # applies the search
-        if entry.get_text().strip():   # a search is active
-            self.url_view.expand_all()   # opens every section so that all matches are visible
-        else:   # the search was cleared
-            self.expand_default()   # back to the normal view
-
-    def expand_default(self):   # opens all sections except the program ports section
-        self.url_view.collapse_all()   # closes everything first
-        it = self.url_filter.get_iter_first()   # first section
-        while it is not None:   # goes through all sections
-            if not self.url_filter[it][0].startswith((PORTS_TITLE, RESERVED_TITLE)):   # every section except the program ports and the reserved ones
-                self.url_view.expand_row(self.url_filter.get_path(it), False)   # opens it
-            it = self.url_filter.iter_next(it)   # next section
+        self.apply_sections(grp.TAB_URLS)   # while searching all sections with a match are open; otherwise only the remembered ones
 
     def read_urls(self):   # runs in a background thread: asks the shell script for the web addresses (takes a few seconds)
         GLib.idle_add(self.url_status.set_text, "Looking for web pages ... (a few seconds)")   # tells the user to wait; window changes must happen in the window thread
@@ -509,6 +606,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
 
     def fill_urls(self, uout, rout, cout):   # runs in the window thread: fills tab 3; uout holds the web addresses, rout the registered ports that do not listen, cout the port conflicts
         self.url_store.clear()   # removes the old rows
+        self.forced[grp.TAB_URLS] = set()   # sections that must stay open because of a conflict are collected again below
         self.notes = self.load_notes()   # reads the saved notes again, so that Refresh also shows changes made by hand in the file
         groups = []   # list of [section name, list of (URL, application)] in the order received
         for line in uout.splitlines():   # one line per web address
@@ -521,6 +619,7 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         bad_ports = {c[0] for c in found}   # the ports that are in conflict
         if found:   # a conflict exists: its section comes first and is open
             parent = self.url_store.append(None, ["%s (%d)" % (CONFLICT_TITLE, len(found)), "", "", True, 700, "", False, "", "", "", False, RED_RGBA])   # section row, bold, red
+            self.forced[grp.TAB_URLS].add(CONFLICT_TITLE)   # this section stays open while the conflict exists
             for i, (port, kind, text) in enumerate(found, 1):   # one red row per conflict
                 self.url_store.append(parent, ["C%d" % i, "port %d" % port, text, False, 700, "", False, kind, "", "\u26a0 CONFLICT", True, RED_RGBA])   # no Open icon and no pencil; the words say what is wrong
         n = 0   # running number of the addresses
@@ -529,6 +628,8 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
             for url, app, where in items:   # the addresses of the section
                 n += 1   # counts it
                 hit = where != "Kubernetes" and url_port(url) in bad_ports   # a host address on a port that is in conflict (cluster-internal addresses use other ports)
+                if hit:   # an address on a port in conflict
+                    self.forced[grp.TAB_URLS].add(section)   # its section stays open too
                 self.url_store.append(parent, [str(n), url, app, False, 700 if hit else 400, (self.text_icon if section.startswith(PORTS_TITLE) else self.open_icon), False, self.notes.get(self.note_key(app, url), ""), self.edit_icon, where, False, RED_RGBA if hit else None])   # address row below its section, with the Open icon and its saved note
         reserved = []   # the registered ports that do not listen: port, owner, bind, where, status, reason
         notice = ""   # a notice from the register, for example skipped lines
@@ -542,12 +643,14 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
             parent = self.url_store.append(None, ["%s (%d)" % (RESERVED_TITLE, len(reserved)), "", "", True, 700, "", False, "", "", "", False, None])   # section row, bold, with its count
             for i, f in enumerate(reserved, 1):   # one grey row per registered port
                 kind = "Reserved" if f[4] == "reserved" else "Registered, not running"   # words for the two statuses
+                if int(f[0]) in bad_ports:   # a registered port in conflict
+                    self.forced[grp.TAB_URLS].add(RESERVED_TITLE)   # its section stays open
                 self.url_store.append(parent, ["R%d" % i, "port %s, not listening" % f[0], f[1], False, 400, "", False, ("%s - %s" % (kind, f[5])) if f[5] else kind, "", RESERVED_WHERE.get(f[3], f[3]), True, RED_RGBA if int(f[0]) in bad_ports else GREY_RGBA])   # no Open icon and no pencil; the Notes column shows the status and the reason; grey, or red when the port is in conflict
         tail = (" %d port conflict%s at the top (red)." % (len(found), "" if len(found) == 1 else "s") if found else "") + (" %d reserved (grey) at the end." % len(reserved) if reserved else "") + notice   # extra words for the status line
         self.url_filter.refilter()   # applies the current search to the new rows
         self.on_url_search(self.url_entry)   # opens the sections the right way for the current search
         if n:   # something was found
-            self.url_status.set_text("%d addresses in %d sections. Web pages come first; program ports (not web pages) are closed at the end.%s" % (n, len(groups), tail))   # summary
+            self.url_status.set_text("%d addresses in %d sections. Sections are closed until you open them; the window remembers the ones you leave open.%s" % (n, len(groups), tail))   # summary
         else:   # nothing was found
             self.url_status.set_text("No web addresses found." + tail)   # tells the user
         return False   # run this idle function only once
@@ -561,24 +664,45 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
     def on_changed(self, entry):   # called after the search box changed
         self.filter.refilter()   # applies the filter to tab 1
         self.kfilter.refilter()   # applies the filter to tab 2
+        self.apply_sections(grp.TAB_PORTS)   # while searching all sections with a match are open; otherwise the remembered ones
+        self.apply_sections(grp.TAB_K8S)   # the same for tab 2
         self.update_title()   # updates the counters in the title
 
     def visible(self, model, it, data):   # tab 1: decides whether a row is shown
         text = self.entry.get_text()   # digits typed so far
-        return text == "" or str(model[it][0]).startswith(text)   # an empty box shows all; otherwise the port must start with the digits
+        if text == "":   # an empty box shows all
+            return True   # visible
+        if model[it][10]:   # a section row is shown when at least one of its ports matches
+            child = model.iter_children(it)   # first port of the section
+            while child is not None:   # goes through the ports of the section
+                if str(model[child][0]).startswith(text):   # one matches
+                    return True   # the section is visible
+                child = model.iter_next(child)   # next port
+            return False   # no port matches: the section is hidden
+        return str(model[it][0]).startswith(text)   # the port must start with the digits
 
     def visible_k8s(self, model, it, data):   # tab 2: decides whether a service row is shown
         text = self.entry.get_text()   # digits typed so far
         if text == "" or model[it][6]:   # an empty box shows all, and the notice row is always shown
             return True   # visible
-        return any(p.split("/")[0].startswith(text) for p in model[it][3].split(",") if p)   # a service matches when one of its ports starts with the digits
+        if model[it][7]:   # a section row is shown when at least one of its services matches
+            child = model.iter_children(it)   # first service of the section
+            while child is not None:   # goes through the services of the section
+                if self.k8s_match(model[child], text):   # one matches
+                    return True   # the section is visible
+                child = model.iter_next(child)   # next service
+            return False   # no service matches: the section is hidden
+        return self.k8s_match(model[it], text)   # a service row is shown when it matches
+
+    def k8s_match(self, row, text):   # True when one of the ports of a service row starts with the typed digits
+        return any(p.split("/")[0].startswith(text) for p in row[3].split(",") if p)   # a service matches when one of its ports starts with the digits
 
     def update_title(self):   # shows how many rows are listed in each tab, and how many port conflicts exist
         if self.entry.get_text() == "":   # no search active
             title = "Ports in use (%d listening%s, %d inside Kubernetes)" % (self.total, (", %d reserved" % self.total_reserved) if self.total_reserved else "", self.total_k8s)   # plain counts; grey rows are counted apart
         else:   # search active
-            shown_k = sum(1 for r in self.kfilter if not r[6])   # matching service rows (the notice row is not counted)
-            title = "Ports in use (%d of %d, %d of %d inside Kubernetes)" % (sum(1 for r in self.filter if not r[5]), self.total, shown_k, self.total_k8s)   # shown out of total
+            shown_k = self.count_rows(self.kfilter, (6, 7))   # matching service rows (section rows and the notice row are not counted)
+            title = "Ports in use (%d of %d, %d of %d inside Kubernetes)" % (self.count_rows(self.filter, (5, 10)), self.total, shown_k, self.total_k8s)   # shown out of total
         if self.conflicts:   # at least one port conflict
             title += " - %d PORT CONFLICT%s" % (len(self.conflicts), "" if len(self.conflicts) == 1 else "S")   # the title warns too
         self.set_title(title)   # shows the title
@@ -662,12 +786,17 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         found = parse_conflicts(cout)   # the port conflicts: (port, kind, text)
         bad_ports = {c[0] for c in found}   # the ports that are in conflict
         self.store.clear()   # removes the old port rows
+        self.forced[grp.TAB_PORTS] = set()   # sections that must stay open because of a conflict are collected again below
+        groups = {name: [] for name in grp.TAB1_ORDER}   # the rows of each section of tab 1
         n = 0   # port row counter
         for line in out.splitlines():   # one line per port
             f = line.split("\t")   # splits into cells
             if 5 <= len(f) <= 7 and f[0].isdigit():   # only complete lines with a numeric port: port, protocol, reachable from, program, purpose, then address and check
                 hit = int(f[0]) in bad_ports   # True when this port is in conflict
-                self.store.append([int(f[0]), f[1], f[2], f[3], (CONFLICT_WORD + f[4]) if hit else f[4], False, RED_RGBA if hit else None, f[5] if len(f) > 5 else "", f[6] if len(f) > 6 else ""])   # adds the row; red with a warning word when the port is in conflict
+                name = grp.tab1_section(f[4], f[2], False)   # the section this port belongs to (from the real purpose, before the conflict word is added)
+                groups[name].append([int(f[0]), f[1], f[2], f[3], (CONFLICT_WORD + f[4]) if hit else f[4], False, RED_RGBA if hit else None, f[5] if len(f) > 5 else "", f[6] if len(f) > 6 else "", "", False])   # the row; red with a warning word when the port is in conflict
+                if hit:   # a conflict inside this section
+                    self.forced[grp.TAB_PORTS].add(name)   # the section stays open
                 n += 1   # counts it
         self.total = n   # remembers the total
         r = 0   # counter of grey rows
@@ -676,19 +805,37 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
             if len(f) == 6 and f[0].isdigit():   # a complete line: port, owner, bind, where, status, reason (notice lines start with NOTE and are shown in tab 3)
                 kind = "Reserved for" if f[4] == "reserved" else "Registered, not running:"   # words for the two statuses
                 hit = int(f[0]) in bad_ports   # True when this registered port is in conflict (for example two owners in the register)
-                self.store.append([int(f[0]), "-", "not listening", "-", (CONFLICT_WORD if hit else "") + "%s %s (%s)%s" % (kind, f[1], RESERVED_WHERE.get(f[3], f[3]), (" - " + f[5]) if f[5] else ""), True, RED_RGBA if hit else GREY_RGBA, "-", ""])   # a grey row; red with a warning word when the port is in conflict
+                groups[grp.SEC_RESERVED].append([int(f[0]), "-", "not listening", "-", (CONFLICT_WORD if hit else "") + "%s %s (%s)%s" % (kind, f[1], RESERVED_WHERE.get(f[3], f[3]), (" - " + f[5]) if f[5] else ""), True, RED_RGBA if hit else GREY_RGBA, "-", "", "", False])   # a grey row; red with a warning word when the port is in conflict
+                if hit:   # a conflict inside the reserved section
+                    self.forced[grp.TAB_PORTS].add(grp.SEC_RESERVED)   # it stays open
                 r += 1   # counts it
         self.total_reserved = r   # remembers how many grey rows there are
+        for name in grp.TAB1_ORDER:   # the sections in their fixed order
+            rows = groups[name]   # the rows of this section
+            if not rows:   # an empty section is not shown
+                continue   # next section
+            red = name in self.forced[grp.TAB_PORTS]   # True when a conflict is inside
+            parent = self.store.append(None, [0, "", "", "", "", False, RED_RGBA if red else None, "", "", grp.section_title(name, len(rows)), True])   # the section row with its count; red when a conflict is inside
+            for row in rows:   # the ports of the section
+                self.store.append(parent, row)   # below their section
         self.kstore.clear()   # removes the old Kubernetes rows
+        self.forced[grp.TAB_K8S] = set()   # nothing in tab 2 can be in conflict
+        spaces = {}   # namespace -> its service rows
         k = 0   # service row counter
         for line in kout.splitlines():   # one line per service
             f = line.split("\t")   # splits into cells
             if f[0] == "NOTE" and len(f) >= 2:   # a notice such as "Kubernetes is not running"
-                self.kstore.append(["-", f[1], "", "", "", -1, True])   # shows the notice in the Service column
+                self.kstore.append(None, ["-", f[1], "", "", "", -1, True, False])   # shows the notice in the Service column, outside any section
             elif len(f) == 5:   # a complete service line
-                self.kstore.append([f[0], f[1], f[2], f[3], f[4], int(f[4]) if f[4].isdigit() else -1, False])   # adds the row; the count is also kept as a number for sorting
+                spaces.setdefault(f[0], []).append([f[0], f[1], f[2], f[3], f[4], int(f[4]) if f[4].isdigit() else -1, False, False])   # the row; the count is also kept as a number for sorting
                 k += 1   # counts it
+        for space in sorted(spaces, key=str.casefold):   # one section per namespace, in alphabetical order
+            parent = self.kstore.append(None, [grp.section_title(space, len(spaces[space])), "", "", "", "", 0, False, True])   # the section row with its count
+            for row in spaces[space]:   # the services of the namespace
+                self.kstore.append(parent, row)   # below their section
         self.total_k8s = k   # remembers the total
+        self.apply_sections(grp.TAB_PORTS)   # opens only the remembered sections and the ones with a conflict
+        self.apply_sections(grp.TAB_K8S)   # the same for tab 2
         self.apply_conflicts(found)   # shows or hides the red bar, and warns with a dialog when the conflicts are new (this also updates the title)
         self.refresh_button.set_sensitive(True)   # allows the next refresh
         return False   # run this idle function only once

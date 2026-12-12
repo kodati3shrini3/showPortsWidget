@@ -17,3 +17,5 @@ __pycache__/
 myData/
 # The local port register stays on this machine and never goes to the public repo
 portsRegister.conf
+# The remembered open sections stay on this machine and never go to the public repo
+sectionsOpen.conf
