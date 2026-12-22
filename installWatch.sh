@@ -1,15 +1,15 @@
 #!/bin/bash
 # Copyright 2026 Shrinivas Kodati
 # SPDX-License-Identifier: Apache-2.0
-# installWatch.sh: switches the quiet background check of showPortsWidget on or off (a systemd user timer, no admin rights needed)
+# installWatch.sh: switches the quiet background check of showPortsWidget on or off (a systemd user service that stays running, no admin rights needed)
 # usage: installWatch.sh [--dry-run] [--remove]    (--dry-run only shows what would happen)
 
 set -u   # a variable that was never set is an error, not an empty text
 ROOT="$(dirname "$(readlink -f "$0")")"   # the folder of this tool, wherever it was cloned
-WATCH="$ROOT/showPortsWidgetWatch.sh"   # the script the timer starts
+WATCH="$ROOT/showPortsWidgetWatch.sh"   # the script the service runs
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"   # where systemd looks for the units of one user
-SERVICE="showPortsWidgetWatch.service"   # name of the service unit (one run of the check)
-TIMER="showPortsWidgetWatch.timer"   # name of the timer unit (starts the service again and again)
+SERVICE="showPortsWidgetWatch.service"   # name of the service unit (the process that stays running)
+TIMER="showPortsWidgetWatch.timer"   # the timer of earlier versions: only removed now
 BACKUPS="${XDG_STATE_HOME:-$HOME/.local/state}/showPortsWidget/unitBackups"   # where a different existing unit is saved before it is replaced
 DRY=0; REMOVE=0   # option flags: dry run, removal mode
 for A in "$@"; do   # reads the options one by one
@@ -21,25 +21,27 @@ run() {   # runs a command, or only shows it in a dry run
 }   # end of run
 
 service_text() {   # prints the content of the service unit
-  printf '[Unit]\nDescription=showPortsWidget quiet port check\nConditionPathExists=%s\n\n[Service]\nType=oneshot\nExecStart="%s"\nNice=10\nTimeoutStartSec=150\nNoNewPrivileges=yes\n' "$WATCH" "$WATCH"   # one run of the check, skipped quietly when the script is gone (for example after the package was removed), low priority, a time limit, and no way to gain extra rights
+  printf '[Unit]\nDescription=showPortsWidget quiet port check\nConditionPathExists=%s\nStartLimitIntervalSec=0\n\n' "$WATCH"   # skipped quietly when the script is gone; restarts are never given up
+  printf '[Service]\nType=simple\nExecStart="%s" --loop\nRestart=always\nRestartSec=5\n' "$WATCH"   # one process that stays running and is started again 5 seconds after it ends
+  printf 'WatchdogSec=60\nWatchdogSignal=SIGKILL\nNotifyAccess=all\nTimeoutStopSec=15\nNice=10\nNoNewPrivileges=yes\n\n'   # a frozen process is killed and restarted; low priority; no way to gain extra rights
+  printf '[Install]\nWantedBy=default.target\n'   # starts at every login
 }   # end of service_text
 
-timer_text() {   # prints the content of the timer unit
-  printf '[Unit]\nDescription=showPortsWidget quiet port check (every 5 minutes)\n\n[Timer]\nOnActiveSec=1min\nOnUnitInactiveSec=5min\nAccuracySec=30s\n\n[Install]\nWantedBy=timers.target\n'   # first run one minute after the timer starts, then five minutes after each run ended
-}   # end of timer_text
+drop_unit() {   # stops one unit of this tool and takes away its file, when the file exists
+  local F="${UNIT_DIR:?}/${1:?}"   # the full path; the script stops if either part is empty
+  [ -f "$F" ] || return 0   # nothing to do
+  run systemctl --user disable --now "$1" 2>/dev/null   # stops it and removes its start-up link
+  echo "remove: $F (a copy is kept in $BACKUPS)"   # tells what happens
+  [ "$DRY" = 1 ] || { mkdir -p "$BACKUPS" && mv -f -- "$F" "$BACKUPS/$1.removed.$(date +%Y%m%d%H%M%S)"; }   # moves the file aside instead of deleting it
+}   # end of drop_unit
 
 if ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; then   # systemd must be there and must serve this user
   echo "skipped: no systemd user manager is available here (a graphical login session is needed)"; exit 0   # nothing is changed
 fi   # end of the systemd check
 
 if [ "$REMOVE" = 1 ]; then   # removal mode: only this tool's own units
-  run systemctl --user disable --now "$TIMER" 2>/dev/null   # stops the timer and removes its start-up link
-  for U in "$TIMER" "$SERVICE"; do   # each unit file of this tool
-    if [ -f "$UNIT_DIR/$U" ]; then   # only when it exists
-      echo "remove: $UNIT_DIR/$U"   # tells what is removed
-      [ "$DRY" = 1 ] || { gio trash "$UNIT_DIR/$U" 2>/dev/null || rm -f "$UNIT_DIR/$U"; }   # moves it to the Trash, or deletes it when there is no Trash
-    fi   # end of the exists check
-  done   # end of the removal loop
+  drop_unit "$SERVICE"   # the background process
+  drop_unit "$TIMER"   # the timer of earlier versions
   run systemctl --user daemon-reload   # tells systemd that the files are gone
   echo "done. Your register, your log and your notes were not touched."; exit 0   # finished
 fi   # end of removal mode
@@ -50,17 +52,17 @@ command -v notify-send >/dev/null 2>&1 || echo "note: notify-send is not install
 
 [ "$DRY" = 1 ] && echo "DRY RUN: nothing will be changed"   # reminds that a dry run changes nothing
 [ "$DRY" = 1 ] || mkdir -p "$UNIT_DIR"   # makes sure the unit folder exists
-CHANGED=0   # becomes 1 when a unit file is written
-for U in "$SERVICE" "$TIMER"; do   # each unit to create
-  if [ "$U" = "$SERVICE" ]; then WANT="$(service_text)"; else WANT="$(timer_text)"; fi   # the wanted content of this unit
-  T="$UNIT_DIR/$U"   # the target file
-  if [ -f "$T" ] && [ "$WANT" = "$(cat "$T")" ]; then echo "unchanged: $T"; continue; fi   # already correct, nothing to do
+drop_unit "$TIMER"   # an earlier version used a timer: it is no longer needed
+T="$UNIT_DIR/$SERVICE"   # the target file
+WANT="$(service_text)"   # the wanted content
+if [ -f "$T" ] && [ "$WANT" = "$(cat "$T")" ]; then echo "unchanged: $T"; else   # already correct, or it has to be written
   if [ -f "$T" ]; then   # a different unit exists
     echo "replace: $T (the old one is saved in $BACKUPS)"   # tells what happens
-    [ "$DRY" = 1 ] || { mkdir -p "$BACKUPS"; cp "$T" "$BACKUPS/$U.$(date +%Y%m%d%H%M%S)"; }   # saves the old one first
+    [ "$DRY" = 1 ] || { mkdir -p "$BACKUPS"; cp "$T" "$BACKUPS/$SERVICE.$(date +%Y%m%d%H%M%S)"; }   # saves the old one first
   else echo "create: $T"; fi   # a new unit
-  [ "$DRY" = 1 ] || { printf '%s\n' "$WANT" > "$T"; CHANGED=1; }   # writes the unit
-done   # end of the unit loop
-[ "$CHANGED" = 1 ] && run systemctl --user daemon-reload   # systemd reads the new files
-run systemctl --user enable --now "$TIMER"   # starts the timer now and at every login
+  [ "$DRY" = 1 ] || printf '%s\n' "$WANT" > "$T"   # writes the unit
+fi   # end of the unit check
+run systemctl --user daemon-reload   # systemd reads the new files
+run systemctl --user enable "$SERVICE"   # starts it at every login
+run systemctl --user restart "$SERVICE"   # starts it now, or starts it again with the new content
 echo "done. The first check runs about one minute after the start. See what it does with: tail ~/.local/state/showPortsWidget/watch.log"   # tells where to look

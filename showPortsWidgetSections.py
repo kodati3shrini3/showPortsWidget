@@ -6,6 +6,7 @@
 import os   # builds paths and sets file permissions
 import re   # removes the count from a section title
 import tempfile   # writes the memory file safely through a temporary file
+import time   # formats the time of the last background check
 
 SEC_THIS = "This system"   # tab 1: programs and services of this computer
 SEC_DOCKER = "Docker containers"   # tab 1: ports published by Docker
@@ -100,3 +101,19 @@ def save_state(state, path=None):   # writes the memory file safely: a temporary
         return True   # saved
     except OSError:   # could not write
         return False   # the window keeps working; the choice is just not remembered
+
+def last_check_text(path, now):   # the line the window shows about the background check; path is its status file, now is the current time in seconds
+    try:   # the file may be missing or damaged
+        with open(path, encoding="utf-8", errors="replace") as f:   # the small status file of the background check
+            stamp, result = f.readline(100).rstrip("\n").split("\t")   # time in seconds, then success or failed
+        stamp = int(stamp)   # a number of seconds
+        when = time.localtime(stamp)   # the local date and time of the check
+    except (OSError, ValueError, OverflowError):   # no file or not the expected content
+        return "Last background check: none yet"   # honest: nothing is known
+    if result not in ("success", "failed"):   # only the two known words are shown
+        return "Last background check: none yet"   # anything else is ignored
+    same_day = time.strftime("%Y-%m-%d", when) == time.strftime("%Y-%m-%d", time.localtime(now))   # was it today?
+    text = "Last background check: %s, %s" % (time.strftime("%H:%M" if same_day else "%Y-%m-%d %H:%M", when), result)   # the date is added when it was not today
+    if now - stamp > 660:   # older than two rounds of 5 minutes plus one minute
+        text += " (overdue: is the background check running?)"   # warns instead of looking healthy
+    return text   # the finished line

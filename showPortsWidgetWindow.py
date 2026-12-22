@@ -7,6 +7,7 @@ import os   # builds file paths for the logo
 import subprocess   # runs the shell script that collects the ports
 import sys   # reads the command line
 import threading   # reads the data in the background so the window stays responsive
+import time   # the current time, for the line about the background check
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))   # lets the window find its sibling file with the tooltip texts
 import showPortsWidgetTips as cell_tips   # the short tooltip texts of the cells
 import showPortsWidgetSections as grp   # the sections of the tabs and the memory of the sections that were left open
@@ -44,6 +45,7 @@ URL_HEADERS = ["Section / #", "URL", "Open", "Where", "Application", "Edit", "My
 URL_MODEL_COLS = [0, 1, 5, 9, 2, 8, 7]   # which data column feeds each shown column (the Open column shows an icon whose name is in data column 5; My Notes shows data column 7)
 OPEN_ICONS = ["web-browser-symbolic", "external-link-symbolic", "document-open-symbolic", "go-next-symbolic"]   # candidate icon names for the Open column, best first
 HERE = os.path.dirname(os.path.realpath(__file__))   # the folder of the program files
+STATUS_FILE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "showPortsWidget", "lastCheck")   # written by the background check after each run
 NOTES_FILE = os.path.join(grp.notes_folder(HERE, os.access(HERE, os.W_OK), os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")), "myNotes.txt")   # your own notes, one line each: key, a tab, the note; the myData folder is ignored by Git and blocked by the pre-push check
 NOTE_MAX = 250   # most characters a note may have
 NOTE_ICONS = ["document-edit-symbolic", "accessories-text-editor-symbolic", "text-editor-symbolic", "gtk-edit"]   # candidate icon names for the edit button, best first
@@ -166,6 +168,11 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         tab2.set_tooltip_text(TAB_TIPS[1])   # explains tab 2
         self.notebook.append_page(page2, tab2)   # second tab
         self.build_urls_page()   # third tab: the web addresses
+        self.check_label = Gtk.Label(label="", xalign=0)   # one line about the background check
+        self.check_label.set_tooltip_text("The background check runs every 5 minutes while you are logged in. Switch it on with installWatch.sh or showportswidget-watch on.")   # explains the line
+        box.pack_start(self.check_label, False, False, 0)   # adds it below the tabs
+        self.show_last_check()   # first text
+        GLib.timeout_add_seconds(15, self.show_last_check)   # reads the status file again every 15 seconds
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, homogeneous=True)   # row for the two buttons
         box.pack_start(buttons, False, False, 0)   # adds it at the bottom
         close_button = Gtk.Button(label="Close")   # Close button
@@ -178,6 +185,10 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         buttons.pack_start(self.refresh_button, True, True, 0)   # adds it
         self.load()   # first reading
         GLib.timeout_add_seconds(CHECK_SECONDS, self.on_timer)   # from now on a quiet conflict check runs at a fixed interval
+
+    def show_last_check(self):   # puts the time and result of the last background check into the window
+        self.check_label.set_text(grp.last_check_text(STATUS_FILE, time.time()))   # reads the status file
+        return True   # keeps the timer running
 
     def on_cell_tip(self, view, x, y, keyboard_mode, tooltip, tip_func):   # called when the mouse rests on a table; shows a short explanation of the value under the mouse
         if keyboard_mode:   # a keyboard request has no mouse position

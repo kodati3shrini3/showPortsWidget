@@ -8,8 +8,8 @@ set -u   # a variable that was never set is an error, not an empty text
 APP="$(dirname "$(readlink -f "$0")")/../share/showportswidget"   # the folder of the program files, found from the place of this command
 
 case "${1:-}" in   # the word the user typed
-  on) exec "$APP/installWatch.sh" ;;   # creates the systemd user timer and starts it
-  off) exec "$APP/installWatch.sh" --remove ;;   # stops the timer and removes its two unit files
+  on) exec "$APP/installWatch.sh" ;;   # creates the systemd user service and starts it
+  off) exec "$APP/installWatch.sh" --remove ;;   # stops the background process and removes its unit file
   test) exec "$APP/showPortsWidgetWatch.sh" --test-notify ;;   # shows one harmless test popup
   log) tail -n 20 "${XDG_STATE_HOME:-$HOME/.local/state}/showPortsWidget/watch.log" 2>/dev/null || echo "no log yet (nothing happened)" ;;   # shows what the check did
   *) echo "usage: showportswidget-watch on | off | test | log"; echo "  on    start the quiet background check (every 5 minutes while you are logged in)"; echo "  off   stop it"; echo "  test  show one test popup"; echo "  log   show the last lines of its log"; exit 1 ;;   # explains the words

@@ -44,7 +44,7 @@ If something does not work:
 | The Docker or Kubernetes names are missing | Docker and `kubectl` are optional. Without access to them the tool still shows the ports. For Docker, your user needs to be allowed to use it. |
 | Some programs show "hidden (needs admin)" | Linux hides the owner of ports of other users. This is normal. |
 | No popup appears | Run `showportswidget-watch test`. If it shows nothing, install `libnotify-bin` (`sudo apt install libnotify-bin`) and use a desktop session. |
-| The timer still exists after removing the tool | It skips quietly because the program is gone. Remove it with `systemctl --user disable --now showPortsWidgetWatch.timer`. |
+| The background check still exists after removing the tool | It skips quietly because the program is gone. Remove it with `systemctl --user disable --now showPortsWidgetWatch.service`. |
 
 You can also run the tool straight from a clone of this repository, without installing anything: see [Use](#use) and [Requirements](#requirements).
 
@@ -97,7 +97,7 @@ The installation package (see Install) brings the required parts with it. This l
 | `zenity` | A simpler fallback window (no sorting or search) when Python GTK is missing; without both, the table is printed in the terminal |
 | `docker`, `kubectl` | Optional: container and service names as purposes, and the Kubernetes-only services tab |
 | `python3` | The web address finder of the third tab |
-| `notify-send` (Ubuntu: `libnotify-bin`), `systemctl` | Optional: the popups and the timer of the quiet background check |
+| `notify-send` (Ubuntu: `libnotify-bin`), `systemctl` | Optional: the popups and the service of the quiet background check |
 
 ## Port register (optional)
 
@@ -192,7 +192,10 @@ The texts live in `showPortsWidgetTips.py`; they contain no personal data.
 
 ## Quiet background check (optional)
 
-A small timer can run the check without a window, every 5 minutes, while you are logged in.
+A small background process can run the check without a window, every 5 minutes, while you are logged in.
+It stays running, so you can see it in your system monitor (search for `showPortsWidgetWatch`).
+If it is ended or killed there, it starts again after a few seconds. If it is frozen there ("Stop"), it is killed and started again after about a minute.
+The window shows the time and result of the last check.
 
 | What it does | Details |
 |---|---|
@@ -204,13 +207,13 @@ A small timer can run the check without a window, every 5 minutes, while you are
 Switch it on, look at it, and switch it off (no admin rights needed):
 
     ./installWatch.sh --dry-run   # shows what would be created, changes nothing
-    ./installWatch.sh             # creates a systemd user timer and starts it
+    ./installWatch.sh             # creates a systemd user service and starts it
     ./showPortsWidgetWatch.sh --test-notify   # shows one harmless test popup
     tail ~/.local/state/showPortsWidget/watch.log   # what the check did
-    ./installWatch.sh --remove    # stops the timer and removes its two unit files
+    ./installWatch.sh --remove    # stops the process and removes its unit file
 
 Popups need `notify-send` (Ubuntu: package `libnotify-bin`) and a desktop session.
-A systemd user timer stops when you log out, unless lingering is enabled for your user (`loginctl enable-linger`); this tool does not switch that on.
+A systemd user service stops when you log out, unless lingering is enabled for your user (`loginctl enable-linger`); this tool does not switch that on.
 Without a popup the conflict is still written to the log and shown as the red bar the next time you open the window.
 
 ## Your own notes (optional)
