@@ -216,6 +216,10 @@ Popups need `notify-send` (Ubuntu: package `libnotify-bin`) and a desktop sessio
 A systemd user service stops when you log out, unless lingering is enabled for your user (`loginctl enable-linger`); this tool does not switch that on.
 Without a popup the conflict is still written to the log and shown as the red bar the next time you open the window.
 
+## Security
+
+Run `tests/securityTests.sh` to check that the protections are still in place. To report a problem, see [SECURITY.md](SECURITY.md).
+
 ## Your own notes (optional)
 
 Create `~/.config/showPortsWidget/knownPorts.conf` with one line per port, `port|purpose`, for example `8080|My test web server`. This file stays on your machine.

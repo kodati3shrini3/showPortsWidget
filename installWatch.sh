@@ -30,6 +30,7 @@ service_text() {   # prints the content of the service unit
 drop_unit() {   # stops one unit of this tool and takes away its file, when the file exists
   local F="${UNIT_DIR:?}/${1:?}"   # the full path; the script stops if either part is empty
   [ -f "$F" ] || return 0   # nothing to do
+  if [ -L "$F" ] || ! grep -q '^Description=showPortsWidget' -- "$F"; then echo "left alone (a link, or not created by this tool): $F"; return 0; fi   # never touches a foreign file
   run systemctl --user disable --now "$1" 2>/dev/null   # stops it and removes its start-up link
   echo "remove: $F (a copy is kept in $BACKUPS)"   # tells what happens
   [ "$DRY" = 1 ] || { mkdir -p "$BACKUPS" && mv -f -- "$F" "$BACKUPS/$1.removed.$(date +%Y%m%d%H%M%S)"; }   # moves the file aside instead of deleting it
@@ -54,6 +55,7 @@ command -v notify-send >/dev/null 2>&1 || echo "note: notify-send is not install
 [ "$DRY" = 1 ] || mkdir -p "$UNIT_DIR"   # makes sure the unit folder exists
 drop_unit "$TIMER"   # an earlier version used a timer: it is no longer needed
 T="$UNIT_DIR/$SERVICE"   # the target file
+if [ -L "$T" ] || { [ -f "$T" ] && ! grep -q '^Description=showPortsWidget' -- "$T"; }; then echo "stopped: $T is a link or was not created by this tool; nothing was written" >&2; exit 1; fi   # never writes through a link or over a foreign file
 WANT="$(service_text)"   # the wanted content
 if [ -f "$T" ] && [ "$WANT" = "$(cat "$T")" ]; then echo "unchanged: $T"; else   # already correct, or it has to be written
   if [ -f "$T" ]; then   # a different unit exists

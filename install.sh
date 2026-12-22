@@ -22,9 +22,14 @@ launcher_text() {   # prints the content of the launcher file
 TARGETS=("$APPDIR/$NAME")   # the menu entry is always handled
 [ "$DESK" = 1 ] && [ -d "$DESKTOPDIR" ] && TARGETS+=("$DESKTOPDIR/$NAME")   # the Desktop icon only when a Desktop folder exists
 
+ours() {   # true only for a real file (not a link) that this tool wrote
+  [ -f "$1" ] && [ ! -L "$1" ] && grep -qx 'Name=Show Ports' -- "$1" && grep -q '^Exec=.*showPortsWidget\.sh' -- "$1"   # our name and our program inside
+}   # end of ours
+
 if [ "$REMOVE" = 1 ]; then   # removal mode: only this tool's own launchers
   for T in "${TARGETS[@]}"; do   # each launcher of this tool
-    if [ -f "$T" ]; then   # only when it exists
+    if [ -e "$T" ] || [ -L "$T" ]; then   # only when something is there
+      ours "$T" || { echo "left alone (a link, or not created by this tool): $T"; continue; }   # never removes a foreign file
       echo "remove: $T"   # tells what is removed
       [ "$DRY" = 1 ] || { gio trash "$T" 2>/dev/null || rm -f "$T"; }   # moves it to the Trash, or deletes it when there is no Trash
     fi   # end of the exists check
@@ -40,6 +45,7 @@ if ! { python3 -c 'import gi; gi.require_version("Gtk","3.0"); from gi.repositor
 [ "$DRY" = 1 ] && echo "DRY RUN: nothing will be changed"   # reminds that a dry run changes nothing
 [ "$DRY" = 1 ] || mkdir -p "$APPDIR"   # makes sure the menu folder exists
 for T in "${TARGETS[@]}"; do   # each launcher to create
+  if { [ -e "$T" ] || [ -L "$T" ]; } && ! ours "$T"; then echo "left alone (a link, or not created by this tool): $T"; continue; fi   # never writes through a link or over a foreign file
   if [ -f "$T" ] && [ "$(launcher_text)" = "$(cat "$T")" ]; then echo "unchanged: $T"; continue; fi   # already correct, nothing to do
   if [ -f "$T" ]; then   # a different launcher exists
     echo "replace: $T (the old one is saved in $BACKUPS)"   # tells what happens

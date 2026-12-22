@@ -16,6 +16,7 @@ jobs:   # the list of jobs
   build:   # the only job
     if: github.ref == 'refs/heads/main'   # runs only when started on the main branch, never on another branch
     runs-on: ubuntu-latest   # a free GitHub-hosted Ubuntu machine (public repositories)
+    timeout-minutes: 10   # a hanging job is stopped after ten minutes
     permissions:   # the rights of this job
       contents: write   # needed to create the release and attach the files
     env:   # values for all steps
@@ -23,7 +24,9 @@ jobs:   # the list of jobs
       GH_TOKEN: ${{ github.token }}   # the token the gh command needs
     steps:   # the steps, in order
       - name: Check out the repository   # step 1: get the files of main
-        uses: actions/checkout@v4   # GitHub's own checkout action, version 4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # GitHub's own checkout action v4.4.0, pinned to its exact commit so it cannot change unnoticed
+        with:   # settings of this step
+          persist-credentials: false   # the sign-in token is not saved in the downloaded folder
 
       - name: Check that the tag matches the package version   # step 2: stops a wrong tag before anything is built
         run: |   # the commands of this step
@@ -43,4 +46,4 @@ jobs:   # the list of jobs
 
       - name: Create the release   # step 5: publishes the files
         run: |   # the commands of this step
-          gh release create "$TAG" dist/*.deb dist/*.deb.sha256 --target "$GITHUB_SHA" --title "showPortsWidget ${TAG#v}" --notes "Installation package for Ubuntu and other Debian-based systems. Download the .deb file, then run: sudo apt install ./showportswidget_${TAG#v}_all.deb. Optional: check the download with the .sha256 file. See the Install chapter of the README."   # creates the tag and the release and attaches both files
+          gh release create "$TAG" dist/*.deb dist/*.deb.sha256 --target "$GITHUB_SHA" --title "showPortsWidget ${TAG#v}" --notes "Installation package for Ubuntu and other Debian-based systems. Tested on: Ubuntu 24.04 (ARM64). Download the .deb file, then run: sudo apt install ./showportswidget_${TAG#v}_all.deb. Optional: check the download with the .sha256 file. See the Install chapter of the README."   # creates the tag and the release and attaches both files

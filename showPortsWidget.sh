@@ -4,6 +4,9 @@
 # showPortsWidget.sh: lists every port this machine listens on, who can reach it, which program owns it and what it is for (read-only)
 # usage: showPortsWidget.sh [--text | --urls | --register-lint | --conflicts]    (--text prints the tables in the terminal instead of opening a window and ends with exit code 3 when a port conflict exists; --urls prints only the web addresses; --register-lint checks your port register file; --conflicts prints only the port conflicts, exit code 3 when there is one)
 
+CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/showPortsWidget"   # the settings folder: port register, private words, open sections
+if [ -d "$CONF_DIR" ] && [ ! -L "$CONF_DIR" ] && [ -O "$CONF_DIR" ]; then chmod 700 -- "$CONF_DIR" 2>/dev/null; fi   # only your own real folder (never a link) is made private to you
+
 for TOOL in ss awk sort; do   # checks every tool this widget needs
   if ! command -v "$TOOL" >/dev/null 2>&1; then   # a tool is missing
     MSG="Ports widget needs the program '$TOOL'. On Ubuntu: sudo apt install iproute2 (ss), gawk (awk), coreutils (sort)"   # what to install

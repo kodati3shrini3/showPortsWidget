@@ -23,6 +23,7 @@ LOG_KEEP=300   # when it does, only the newest lines are kept
 POPUP_MAX=3   # at most this many popups per run; more conflicts are summed up in one more popup
 
 mkdir -p -m 700 "$STATE_DIR" 2>/dev/null || exit 0   # a private folder; without it nothing can be remembered, so stop quietly
+if [ ! -L "$STATE_DIR" ] && [ -O "$STATE_DIR" ]; then chmod 700 -- "$STATE_DIR" 2>/dev/null; fi   # only your own real folder (never a link) is made private to you, also when it already existed
 
 clean() {   # makes a text safe for a log line or a popup: no markup characters, only printable characters, not too long
   printf '%s' "$*" | tr -d '<>&' | tr -cd '[:print:]' | cut -c1-200   # drops < > & and control characters, then cuts it at 200 characters
