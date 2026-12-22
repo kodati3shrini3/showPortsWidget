@@ -23,6 +23,8 @@ Three steps. You need your administrator password once.
 | 2. Install | Open a terminal in the folder of the download and run `sudo apt install ./showportswidget_<version>_all.deb` (keep the `./`). apt shows what it adds and asks for a Y. Missing parts such as `python3-gi` come from the official Ubuntu archive. |
 | 3. Use | Open **Show Ports** in the application menu, or run `showportswidget` in a terminal. |
 
+**Desktop icon:** when you start the installed tool for the first time, it asks whether you want one. **Yes** creates it, **No** is remembered, and closing the question asks again next time. It never replaces an existing file. To add it later: `/usr/share/showportswidget/showPortsWidgetDesktopIcon.sh add`. Removing the package does not remove the icon; delete it from your Desktop yourself.
+
 Optional check before step 2: put the `.deb` and the `.sha256` file in one folder and run `sha256sum -c showportswidget_<version>_all.deb.sha256`; it must print `OK`.
 
 Optional popups for new port conflicts, every 5 minutes while you are logged in (no admin rights needed):

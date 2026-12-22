@@ -16,6 +16,7 @@ gi.require_version("Gtk", "3.0")   # asks for GTK 3
 from gi.repository import Gtk, Gdk, GLib, GdkPixbuf, Pango   # GTK widgets, the GLib main loop helpers, the image loader and the text layout helpers
 
 SCRIPT = sys.argv[1]   # path of showPortsWidget.sh, given by the shell script
+ICON_HELPER = os.path.join(os.path.dirname(os.path.realpath(__file__)), "showPortsWidgetDesktopIcon.sh")   # decides about and creates the desktop icon
 MAX_PORT = 65535   # highest valid port number
 LOGO_HEIGHT = 24   # height of the logo in pixels, about the height of the capital letters of the first line
 HEADERS = ["Port", "Proto", "Reachable from", "Address", "Program", "Check", "Purpose"]   # column titles of tab 1
@@ -864,6 +865,23 @@ class PortsWindow(Gtk.Window):   # the one window of the tool
         self.refresh_button.set_sensitive(True)   # allows the next refresh
         return False   # run this idle function only once
 
+def offer_desktop_icon(parent):   # on the first start of the installed package, asks once whether a desktop icon is wanted
+    try:   # the helper might be missing
+        if subprocess.run([ICON_HELPER, "needed"], timeout=10).returncode != 0:   # already answered, icon exists, or not the installed package
+            return False   # nothing to ask; False stops GLib from calling again
+    except Exception:   # any failure
+        return False   # the window works without the question
+    dlg = Gtk.MessageDialog(transient_for=parent, modal=False, message_type=Gtk.MessageType.QUESTION, buttons=Gtk.ButtonsType.YES_NO, text="Add a desktop icon for Show Ports?")   # a question with Yes and No
+    def answered(dialog, response):   # runs when the user answers or closes the dialog
+        dialog.destroy()   # removes the dialog
+        word = {Gtk.ResponseType.YES: "add", Gtk.ResponseType.NO: "no"}.get(response)   # closing the dialog gives no word, so it asks again next time
+        if word:   # Yes or No was clicked
+            subprocess.run([ICON_HELPER, word], timeout=20)   # creates the icon or remembers No
+    dlg.connect("response", answered)   # connects the buttons
+    dlg.show()   # shows the question without blocking the window
+    return False   # asked once per start
+
 win = PortsWindow()   # creates the window
 win.show_all()   # shows it
+GLib.idle_add(offer_desktop_icon, win)   # asks about the desktop icon once the window is up
 Gtk.main()   # runs until Close

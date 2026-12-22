@@ -9,7 +9,7 @@ ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"   # the folder of the 
 PKG="showportswidget"   # the package name
 VERSION="$(sed -n 's/^Version: //p' "$ROOT/packaging/control")"   # the version is written in one place only: the control file
 OUT="$ROOT/dist"   # where the finished package goes (ignored by Git)
-PROGRAMS="showPortsWidget.sh portForwardClaim.sh installWatch.sh showPortsWidgetWatch.sh"   # files that must be executable
+PROGRAMS="showPortsWidget.sh portForwardClaim.sh installWatch.sh showPortsWidgetWatch.sh showPortsWidgetDesktopIcon.sh"   # files that must be executable
 MODULES="showPortsWidgetWindow.py showPortsWidgetK8s.py showPortsWidgetRegister.py showPortsWidgetSections.py showPortsWidgetTips.py showPortsWidgetUrls.py portsRegister.example.conf showPortsWidgetIcon.svg assets/logo.svg"   # files that are only read
 DOCS="README.md NOTICE"   # files for the documentation folder
 

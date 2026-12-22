@@ -141,6 +141,8 @@ if ! flock -n 9; then   # another window already holds the lock
 fi   # end of the single-window check
 
 if [ "$HAVE_PY" = 1 ]; then exec python3 "$PYGUI" "$SELF"; fi   # preferred window: sortable table with port search; the lock on handle 9 stays with it
+ICONSH="$(dirname "$SELF")/showPortsWidgetDesktopIcon.sh"   # decides about and creates the desktop icon
+[ -x "$ICONSH" ] && "$ICONSH" ask-zenity 9>&-   # without the GTK window the desktop icon question is asked with Zenity
 while true; do   # window mode: repeats until Close is clicked
   mapfile -t CELLS < <(annotated_rows | tr '\t' '\n')   # turns the rows into a flat list of cells for zenity
   zenity --list --title="Ports in use ($(( ${#CELLS[@]} / 7 )) listening)" --text="Read-only list. Refresh reads the ports again; Close ends the program." --width=1150 --height=620 --column=Port --column=Proto --column="Reachable from" --column=Program --column=Purpose --column=Address --column=Check --ok-label="Refresh" --cancel-label="Close" "${CELLS[@]}" >/dev/null 2>&1   # shows the table; Refresh, Enter or a double-click on a row means OK

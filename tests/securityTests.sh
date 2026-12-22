@@ -45,6 +45,23 @@ UNITS="$XDG_CONFIG_HOME/systemd/user"; mkdir -p "$UNITS"; ln -s "$T/victim" "$UN
 check "installWatch.sh does not write through a link" test "$(cat "$T/victim")" = keep
 check "installWatch.sh does not remove a link it did not make" test -L "$UNITS/showPortsWidgetWatch.service"
 
+# --- desktop icon of the installed package
+unset XDG_DESKTOP_DIR   # your real Desktop is never used
+PK="$T/usr/share/showportswidget"; mkdir -p "$PK" "$T/usr/share/applications" "$HOME/Desktop"   # a stand-in for an installed package and a Desktop
+cp "$ROOT/showPortsWidgetDesktopIcon.sh" "$PK/"; cp "$ROOT/packaging/showportswidget.desktop" "$T/usr/share/applications/" 2>/dev/null || printf '[Desktop Entry]\n' > "$T/usr/share/applications/showportswidget.desktop"   # the helper and a menu entry
+ICONSH="$PK/showPortsWidgetDesktopIcon.sh"; ICON="$HOME/Desktop/showportswidget.desktop"; ANSWER="$XDG_CONFIG_HOME/showPortsWidget/desktopIcon"   # the places under test
+fresh() { rm -f -- "${ICON:?}" "${ANSWER:?}"; }   # forgets the icon and the answer
+zen() { printf '#!/bin/bash\n%s\n' "$1" > "$T/bin/zenity"; chmod +x "$T/bin/zenity"; }   # a stand-in Zenity with the given behaviour
+if [ -f "$ROOT/packaging/control" ]; then check "a copy of the repository does not ask" bash -c '! "$0" needed' "$ROOT/showPortsWidgetDesktopIcon.sh"; fi   # only the package asks
+fresh; check "the package asks on the first start" "$ICONSH" needed
+"$ICONSH" add >/dev/null 2>&1; check "Yes creates a runnable icon" test -x "$ICON"
+check "not asked again after Yes" bash -c '! "$0" needed' "$ICONSH"
+fresh; ln -s "$T/victim" "$ICON"; "$ICONSH" add >/dev/null 2>&1; check "icon is not written through a link" test "$(cat "$T/victim")" = keep
+fresh; "$ICONSH" no; check "No is remembered and creates nothing" bash -c '! "$0" needed && [ ! -e "$1" ]' "$ICONSH" "$ICON"
+fresh; zen 'exit 1'; "$ICONSH" ask-zenity; check "closing the Zenity question asks again" "$ICONSH" needed
+fresh; zen 'echo No; exit 1'; "$ICONSH" ask-zenity; check "Zenity No is remembered" grep -qx no "$ANSWER"
+fresh; zen 'exit 0'; "$ICONSH" ask-zenity; check "Zenity Yes creates the icon" test -x "$ICON"
+
 # --- build job
 WF="$ROOT/.github/workflows/buildDeb.yml"   # the workflow file
 if [ -f "$WF" ]; then   # an installed package has no workflow
